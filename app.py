@@ -7,6 +7,7 @@ Serves static files and REST API for data, auth, audit, reports, and print.
 import json
 import os
 import pathlib
+import re
 import secrets
 import atexit
 import signal
@@ -1174,6 +1175,74 @@ def _report_requires_approval(report):
     return rtype in ("test", "validation", "calibration")
 
 
+def _is_leak_abort_report(data):
+    """Leak / pressure-not-building abort: run aborted, but QA may still Pass/Fail later."""
+    if not isinstance(data, dict):
+        return False
+
+    def _truthy(v):
+        if v is True:
+            return True
+        return str(v or "").strip().lower() in ("1", "true", "yes")
+
+    td = data.get("testData") if isinstance(data.get("testData"), dict) else {}
+    if _truthy(data.get("leakAbort")) or _truthy(td.get("leakAbort")):
+        return True
+    remarks = str(data.get("remarks") or td.get("remarks") or "").strip().lower()
+    if "pressure not building" in remarks or "check for leaks" in remarks:
+        return True
+    return False
+
+
+def _validation_report_name_for_outcome(report, outcome_label):
+    """Stable validation title. Never embeds 'Pending Approval' (approve later is a status field)."""
+    raw = str((report or {}).get("name") or "").strip()
+    base = "Validation"
+    low = raw.lower()
+    subtype = str((report or {}).get("validationSubtype") or "").strip().lower()
+    if "usp 1" in low and "usp 2" in low:
+        base = "Validation - USP 1 & USP 2"
+    elif subtype == "load" or "load" in low:
+        base = "Validation - Load"
+    elif subtype == "distance" or "distance" in low:
+        base = "Validation - Distance"
+    elif raw.startswith("Validation - ") and " - " in raw[len("Validation - "):]:
+        rest = raw[len("Validation - "):]
+        for suffix in ("Pending Approval", "Pass", "Fail", "Aborted", "PASS", "FAIL", "completed"):
+            marker = " - " + suffix
+            if rest.endswith(marker):
+                rest = rest[: -len(marker)]
+                break
+        if rest.strip():
+            base = "Validation - " + rest.strip()
+    elif raw.startswith("Validation"):
+        base = "Validation"
+    label = str(outcome_label or "").strip()
+    if not label:
+        return base
+    return "{} - {}".format(base, label)
+
+
+def _apply_validation_name_after_approval(report, pf):
+    """When a validation report is approved, set Pass/Fail name without Pending Approval."""
+    if not isinstance(report, dict):
+        return report
+    if (report.get("type") or "").strip().lower() != "validation":
+        return report
+    pf_u = str(pf or "").strip().upper()
+    if pf_u not in ("PASS", "FAIL"):
+        return report
+    label = "Pass" if pf_u == "PASS" else "Fail"
+    report["name"] = _validation_report_name_for_outcome(report, label)
+    report["status"] = label
+    td = report.get("testData")
+    if isinstance(td, dict):
+        td = dict(td)
+        td["status"] = label
+        report["testData"] = td
+    return report
+
+
 def _check_report_approved_for_print_export(report=None, report_id=None, report_data=None):
     """Return (json_response, status_code) if blocked, else None."""
     if report is None and report_id is not None:
@@ -1249,7 +1318,7 @@ def _member_permission_initial_detail(member: dict, username: str, role: str = "
     ]
     labels = _permission_card_labels(_member_permission_card_set(member))
     if labels:
-        parts.append("Permissions: {}".format(", ".join(labels)))
+        parts.append("Permissions granted: {}".format(", ".join(labels)))
     return " | ".join(parts)
 
 
@@ -1260,13 +1329,13 @@ def _member_permission_change_detail(before_member: dict, after_member: dict, us
     disabled = before_cards - after_cards
     if not enabled and not disabled:
         return ""
-    parts = ["Permissions updated for {}".format(username or "--")]
+    parts = ["Profile updated for {}".format(username or "--")]
     enabled_labels = _permission_card_labels(enabled)
     disabled_labels = _permission_card_labels(disabled)
     if enabled_labels:
-        parts.append("Enabled: {}".format(", ".join(enabled_labels)))
+        parts.append("Permissions granted: {}".format(", ".join(enabled_labels)))
     if disabled_labels:
-        parts.append("Disabled: {}".format(", ".join(disabled_labels)))
+        parts.append("Permissions revoked: {}".format(", ".join(disabled_labels)))
     return " | ".join(parts)
 
 
@@ -1395,15 +1464,29 @@ def _require_user_manage_or_self(member_id: int):
 
 
 def _self_profile_payload_from_request(existing: dict, payload: dict) -> dict:
-    """Self-service profile: password only (name / User ID are not editable)."""
+    """Self-service profile: name, optional password, and permission cards. User ID/role locked."""
     out = dict(existing)
-    # Ignore name/username from client — identity is locked on User Profile.
+    # Username / role / lock fields stay locked for self-edit.
+    out["username"] = existing.get("username")
+    out["role"] = existing.get("role")
+    if "status" in existing:
+        out["status"] = existing.get("status")
+    if "failedAttempts" in existing:
+        out["failedAttempts"] = existing.get("failedAttempts")
+    name = payload.get("name")
+    if name is not None and str(name).strip():
+        out["name"] = str(name).strip()
     new_pwd = payload.get("password")
     if new_pwd is not None and str(new_pwd).strip():
         pwd_err = _password_strength_error(str(new_pwd))
         if pwd_err:
             raise ValueError(pwd_err)
         out["password"] = str(new_pwd)
+    if "featureOverrides" in payload and isinstance(payload.get("featureOverrides"), dict):
+        allow = payload.get("featureOverrides", {}).get("allow") or []
+        if not isinstance(allow, list):
+            allow = []
+        out["featureOverrides"] = {"allow": [str(k) for k in allow if k], "deny": []}
     return out
 
 
@@ -1753,6 +1836,144 @@ def serve_static(path):
 
 
 # =================== DATA: RECIPES ==========================
+
+
+@app.route("/api/data/user-groups", methods=["GET"])
+def get_user_groups():
+    try:
+        err = _require_auth()
+        if err:
+            return err
+        status = (request.args.get("status") or "active").strip().lower()
+        groups = data_service.list_user_groups(status=status)
+        return jsonify({"groups": groups}), 200
+    except Exception as e:
+        app.logger.exception("Error listing user groups")
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/data/user-groups", methods=["POST"])
+def create_user_group():
+    try:
+        gate = _require_session_internal("user-manage", "Forbidden. You do not have permission to manage user groups.")
+        if gate:
+            return gate
+        payload = request.get_json(force=True, silent=True) or {}
+        group_id = data_service.save_user_group(payload)
+        groups = data_service.list_user_groups(status="all")
+        created = next((g for g in groups if int(g.get("id") or 0) == int(group_id)), None)
+        cur = data_service.get_current_user() or {}
+        _audit_event(
+            action="User group created",
+            outcome="success",
+            entity_type="user_group",
+            entity_id=group_id,
+            entity_name=(created or {}).get("name") or "",
+            details="User group created: {}".format((created or {}).get("name") or group_id),
+            signature={
+                "mode": "session",
+                "username": (cur.get("username") or cur.get("name") or "").strip() or "--",
+                "role": (cur.get("role") or "").strip() or "--",
+            },
+        )
+        return jsonify({"id": group_id, "group": created}), 201
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        app.logger.exception("Error creating user group")
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/data/user-groups/<int:group_id>", methods=["PUT"])
+def update_user_group(group_id):
+    try:
+        gate = _require_session_internal("user-manage", "Forbidden. You do not have permission to manage user groups.")
+        if gate:
+            return gate
+        payload = request.get_json(force=True, silent=True) or {}
+        payload["id"] = group_id
+        data_service.save_user_group(payload)
+        groups = data_service.list_user_groups(status="all")
+        updated = next((g for g in groups if int(g.get("id") or 0) == int(group_id)), None)
+        cur = data_service.get_current_user() or {}
+        _audit_event(
+            action="User group updated",
+            outcome="success",
+            entity_type="user_group",
+            entity_id=group_id,
+            entity_name=(updated or {}).get("name") or "",
+            details="User group updated: {}".format((updated or {}).get("name") or group_id),
+            signature={
+                "mode": "session",
+                "username": (cur.get("username") or cur.get("name") or "").strip() or "--",
+                "role": (cur.get("role") or "").strip() or "--",
+            },
+        )
+        return jsonify({"id": group_id, "group": updated}), 200
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        app.logger.exception("Error updating user group")
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/data/user-groups/<int:group_id>", methods=["DELETE"])
+def delete_user_group(group_id):
+    try:
+        gate = _require_session_internal("user-manage", "Forbidden. You do not have permission to manage user groups.")
+        if gate:
+            return gate
+        disabled = data_service.disable_user_group(group_id)
+        cur = data_service.get_current_user() or {}
+        _audit_event(
+            action="User group disabled",
+            outcome="success",
+            entity_type="user_group",
+            entity_id=group_id,
+            entity_name=(disabled or {}).get("name") or "",
+            details="User group disabled: {}".format((disabled or {}).get("name") or group_id),
+            signature={
+                "mode": "session",
+                "username": (cur.get("username") or cur.get("name") or "").strip() or "--",
+                "role": (cur.get("role") or "").strip() or "--",
+            },
+        )
+        return jsonify({"success": True, "group": disabled}), 200
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        app.logger.exception("Error disabling user group")
+        return jsonify({"error": str(e)}), 500
+
+
+
+@app.route("/api/data/user-groups/<int:group_id>/enable", methods=["POST"])
+def enable_user_group_route(group_id):
+    try:
+        gate = _require_session_internal("user-manage", "Forbidden. You do not have permission to manage user groups.")
+        if gate:
+            return gate
+        enabled = data_service.enable_user_group(group_id)
+        cur = data_service.get_current_user() or {}
+        _audit_event(
+            action="User group enabled",
+            outcome="success",
+            entity_type="user_group",
+            entity_id=group_id,
+            entity_name=(enabled or {}).get("name") or "",
+            details="User group enabled: {}".format((enabled or {}).get("name") or group_id),
+            signature={
+                "mode": "session",
+                "username": (cur.get("username") or cur.get("name") or "").strip() or "--",
+                "role": (cur.get("role") or "").strip() or "--",
+            },
+        )
+        return jsonify({"success": True, "group": enabled}), 200
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        app.logger.exception("Error enabling user group")
+        return jsonify({"error": str(e)}), 500
 
 
 @app.route("/api/data/recipes", methods=["GET"])
@@ -2184,10 +2405,23 @@ def create_report():
         )
         if (enriched.get("type") or "").strip().lower() in ("test", "validation", "calibration"):
             enriched = _stamp_report_operator(enriched)
-            # Aborted test/validation reports also require approval.
-            enriched["reportApprovalStatus"] = "pending"
-            for k in ("approvalPassFail", "approvalRemarks", "approvedBy", "approvedAt", "approvedByUsername"):
-                enriched.pop(k, None)
+            td = enriched.get("testData") if isinstance(enriched.get("testData"), dict) else {}
+            run_status = str(td.get("status") or enriched.get("status") or "").strip().lower()
+            leak_abort = _is_leak_abort_report(enriched) or _is_leak_abort_report(report_data)
+            # Approve later: Pass/Fail is decided on the approval panel, not baked into the title.
+            # Clean operator abort → aborted (no approve). Leak/sample-failure abort → pending approve.
+            if run_status == "aborted" and not leak_abort:
+                enriched["reportApprovalStatus"] = "aborted"
+                if (enriched.get("type") or "").strip().lower() == "validation":
+                    enriched["name"] = _validation_report_name_for_outcome(enriched, "Aborted")
+            else:
+                enriched["reportApprovalStatus"] = "pending"
+                for k in ("approvalPassFail", "approvalRemarks", "approvedBy", "approvedAt", "approvedByUsername"):
+                    enriched.pop(k, None)
+                if (enriched.get("type") or "").strip().lower() == "validation":
+                    nm = str(enriched.get("name") or "")
+                    if re.search(r"pending\s*approval", nm, flags=re.I) or not nm.strip():
+                        enriched["name"] = _validation_report_name_for_outcome(enriched, None)
         report_id = data_service.save_report(enriched)
         enriched = report_service.enrich_report_context({**enriched, "id": report_id})
         data_service.save_report(enriched)
@@ -2301,6 +2535,7 @@ def approve_report(report_id):
             td["approvedByEmployeeId"] = verified_username_display or "--"
             td.pop("drumPassFail", None)
             report["testData"] = td
+        report = _apply_validation_name_after_approval(report, pf)
         data_service.save_report(report)
         try:
             print_service.save_report_text_files(report, report_id, REPORTS_DIR)
@@ -2572,7 +2807,10 @@ def update_member(member_id):
             "role": (cur.get("role") or "").strip() or "--",
         }
         uname = updated.get("username") or updated.get("name") or ""
-        if password_changed:
+        permission_detail = _member_permission_change_detail(before_member, updated, uname)
+        profile_detail = _member_profile_change_detail(before_member, updated, uname)
+        profile_or_perms_changed = bool(permission_detail or profile_detail)
+        if password_changed and not profile_or_perms_changed:
             _audit_event(
                 action="Password changed",
                 outcome="success",
@@ -2583,14 +2821,17 @@ def update_member(member_id):
                 target_user=uname,
                 signature=sig,
             )
-        permission_detail = _member_permission_change_detail(before_member, updated, uname)
-        profile_detail = _member_profile_change_detail(before_member, updated, uname)
-        update_details = permission_detail or profile_detail
-        if not update_details and not password_changed:
-            update_details = "Profile updated for {}".format(uname or "--")
-        if update_details:
+        elif profile_or_perms_changed:
+            parts = []
+            if profile_detail:
+                parts.append(profile_detail)
+            if permission_detail:
+                parts.append(permission_detail)
+            if password_changed:
+                parts.append("Password also changed")
+            update_details = " | ".join(parts) if parts else "Profile updated for {}".format(uname or "--")
             _audit_event(
-                action="User update",
+                action="Profile updated",
                 outcome="success",
                 entity_type="member",
                 entity_id=member_id,
@@ -2762,6 +3003,64 @@ def unlock_member_route(member_id):
         return jsonify({"error": str(e)}), 400
     except Exception as e:
         app.logger.exception("Error unlocking member")
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/data/members/<int:member_id>/reset-password", methods=["POST"])
+def reset_member_password_route(member_id):
+    """Admin unlock follow-up: set a new password without requiring the old one."""
+    gate = _require_any_session_internal(
+        ["user-unlock", "user-manage"],
+        "Forbidden. Password reset requires unlock or profile management permission.",
+    )
+    if gate:
+        return gate
+    try:
+        before_member = data_service.get_member(member_id)
+        if not before_member:
+            return jsonify({"error": "Member not found"}), 404
+        payload = request.get_json(force=True, silent=True) or {}
+        new_pwd = str(payload.get("password") or payload.get("newPassword") or "").strip()
+        confirm = str(payload.get("confirmPassword") or "").strip()
+        if not new_pwd:
+            return jsonify({"error": "New password is required."}), 400
+        if confirm and confirm != new_pwd:
+            return jsonify({"error": "Password and Confirm Password do not match."}), 400
+        pwd_err = _password_strength_error(new_pwd)
+        if pwd_err:
+            return jsonify({"error": pwd_err}), 400
+        update = dict(before_member)
+        update["id"] = member_id
+        update["password"] = new_pwd
+        update["mustChangePassword"] = False
+        update["failedAttempts"] = 0
+        update["status"] = "active"
+        cur = data_service.get_current_user() or {}
+        data_service.save_member(update, acting_user_id=cur.get("id"))
+        updated = data_service.get_member(member_id) or update
+        actor = _audit_actor()
+        uname = updated.get("username") or updated.get("name") or ""
+        sig = {
+            "mode": "session",
+            "username": (actor.get("user") or "").strip() or "--",
+            "role": (actor.get("role") or "").strip() or "--",
+        }
+        _audit_event(
+            action="Password reset",
+            outcome="success",
+            entity_type="member",
+            entity_id=member_id,
+            entity_name=uname,
+            details="Password reset for {} by {}".format(uname, actor.get("user") or "--"),
+            target_user=uname,
+            signature=sig,
+        )
+        safe = data_service.sanitize_member_for_client(updated) or dict(updated)
+        return jsonify({"success": True, "member": safe}), 200
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        app.logger.exception("Error resetting member password")
         return jsonify({"error": str(e)}), 500
 
 
@@ -2978,19 +3277,13 @@ def factory_reset():
             return jsonify({"error": "Forbidden. Factory role required."}), 403
 
         data_service.delete_session_power_audit_pending()
-        result = data_service.factory_reset()
-        data_service.touch_app_clean_stop_flag()
-
-        audit_removed = audit_service.clear_all_entries()
-        audit_remaining = audit_service.entry_count()
-        if audit_remaining > 0:
-            audit_removed += audit_service.clear_all_entries()
-            audit_remaining = audit_service.entry_count()
 
         biometric_cleared = False
         biometric_error = None
         biometric_remaining = None
+        sensor_present = False
         try:
+            sensor_present = bool(biometric_service.sensor_available())
             bio_result = biometric_service.clear_templates()
             biometric_cleared = bool(bio_result and bio_result.get("ok"))
             if bio_result:
@@ -3003,6 +3296,26 @@ def factory_reset():
         except Exception as bio_err:
             biometric_error = str(bio_err)
             app.logger.warning("Factory reset: biometric clear skipped: %s", bio_err)
+
+        if sensor_present and not biometric_cleared:
+            return jsonify({
+                "success": False,
+                "error": "Factory reset aborted: fingerprint sensor still holds old templates. {}".format(
+                    biometric_error or "Clear the sensor and retry."
+                ),
+                "biometricTemplatesCleared": False,
+                "biometricTemplatesRemaining": biometric_remaining,
+                "biometricClearError": biometric_error,
+            }), 500
+
+        result = data_service.factory_reset()
+        data_service.touch_app_clean_stop_flag()
+
+        audit_removed = audit_service.clear_all_entries()
+        audit_remaining = audit_service.entry_count()
+        if audit_remaining > 0:
+            audit_removed += audit_service.clear_all_entries()
+            audit_remaining = audit_service.entry_count()
 
         if DATETIME_STORAGE.exists():
             try:
@@ -3365,6 +3678,15 @@ def login_biometric():
         template_id = identified.get("templateId")
         member = data_service.get_member_by_fingerprint_template(template_id)
         if not member:
+            try:
+                deleted = biometric_service.delete_template(int(template_id))
+                if deleted.get("ok"):
+                    app.logger.warning(
+                        "Removed orphaned biometric template %s with no member link",
+                        template_id,
+                    )
+            except Exception:
+                pass
             return jsonify({"error": "Fingerprint is not linked to any member account"}), 404
 
         username = member.get("username") or ""
@@ -5645,11 +5967,7 @@ def biometric_enroll():
         if status != "active":
             _audit_event(action="Biometric enroll", outcome="denied", entity_type="member", entity_id=member.get("id"), entity_name=username, details="Member account is not active", target_user=username, before=before_member)
             return jsonify({"ok": False, "error": "Member account is not active"}), 403
-        template_id_raw = payload.get("templateId")
-        if template_id_raw is None:
-            template_id = data_service.get_next_fingerprint_template_id()
-        else:
-            template_id = int(template_id_raw)
+        template_id = data_service.resolve_enroll_template_id(member, payload.get("templateId"))
         timeout_sec = float(payload.get("captureTimeoutSec") or BIOMETRIC_ENROLL_TIMEOUT_SEC)
         enrolled = biometric_service.enroll(template_id, capture_timeout_sec=timeout_sec)
         if not enrolled.get("ok"):
@@ -5732,11 +6050,7 @@ def biometric_enroll_capture():
         timeout_sec = float(payload.get("captureTimeoutSec") or BIOMETRIC_ENROLL_TIMEOUT_SEC)
 
         if step == 1:
-            template_id_raw = payload.get("templateId")
-            if template_id_raw is None:
-                template_id = data_service.get_next_fingerprint_template_id()
-            else:
-                template_id = int(template_id_raw)
+            template_id = data_service.resolve_enroll_template_id(member, payload.get("templateId"))
             captured = biometric_service.capture_enroll_finger(0x01, timeout_sec=timeout_sec)
             if not captured.get("ok"):
                 _clear_enroll_session(username)

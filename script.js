@@ -9,6 +9,8 @@ document.addEventListener('contextmenu', function (e) { e.preventDefault(); });
 // ===== GLOBAL STATE =====
 const QUICK_TEST_LAST_VALUES_KEY = 'quickTestLastValues';
 let currentShape = 'round';
+let customShapeName = '';
+let otherShapeParams = [];
 let currentTest = null;
 let currentParamConfig = null;
 let paramTolerances = {};
@@ -496,11 +498,15 @@ function goToPage(pageName) {
         'shape-selection': 'Test Setup',
         'quick-test': 'New Recipe',
         'manage-recipes': 'Manage Recipes',
+        'manage-user-groups': 'Profile Powers',
+        'disabled-user-groups': 'Disabled Profile Powers',
+        'edit-user-group': 'Profile Power',
         'param-tolerance': 'Tolerance',
         'datetime': 'Date and Time',
         'user-profile': 'User Profile',
         'manage-members': 'Manage Members',
         'add-member': 'Add New Member',
+        'member-biometric': 'Register Fingerprint',
         'approval-verify': 'Approval Required',
         'test-run': 'Test Run',
         'factory-settings': 'Factory Settings',
@@ -695,10 +701,29 @@ function goBack() {
         if (window._passwordResetScreenMode === 'profile') {
             window._passwordResetScreenMode = '';
             goToPage('user-profile');
+        } else if (window._passwordResetScreenMode === 'admin-unlock') {
+            window._passwordResetScreenMode = '';
+            window._adminUnlockMemberId = null;
+            goToPage('manage-members');
+            if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
         } else {
             if (typeof showLoginScreen === 'function') showLoginScreen();
             else goToPage('login');
         }
+    } else if (pageId === 'page-member-biometric') {
+        if (typeof discardPendingNewMemberDraft === 'function') discardPendingNewMemberDraft();
+        goToPage('user-profile');
+    } else if (pageId === 'page-add-member') {
+        if (typeof discardPendingNewMemberDraft === 'function') discardPendingNewMemberDraft();
+        if (typeof cancelAddMemberEdit === 'function') {
+            // cancelAddMemberEdit already navigates; call discard then navigate manage/user-profile
+        }
+        editingMemberId = null;
+        if (typeof window !== 'undefined') window.editingMemberId = null;
+        goToPage((typeof canEditMembers === 'function' && canEditMembers()) ? 'manage-members' : 'user-profile');
+    } else if (pageId === 'page-manage-user-groups' || pageId === 'page-disabled-user-groups' || pageId === 'page-edit-user-group') {
+        if (pageId === 'page-edit-user-group') goToPage('manage-user-groups');
+        else goToPage('settings');
     } else {
         goToPage('home');
     }
@@ -1071,11 +1096,26 @@ function updateDateTime() {
 
 // ===== HOME PAGE ACTIONS =====
 function startQuickTest() {
-    // Quick Test should always start blank (no localStorage restore).
-    // Clear any previously entered values before starting the flow.
-    if (typeof refreshQuickTestForm === 'function') refreshQuickTestForm();
+    // Quick Test should always start blank on every open (shape + form).
     currentTest = 'quick';
     if (typeof window !== 'undefined') window.currentTest = 'quick';
+    editingRecipeId = null;
+    if (typeof window !== 'undefined') window.editingRecipeId = null;
+    customShapeName = '';
+    if (typeof window !== 'undefined') window.customShapeName = '';
+    otherShapeParams = {
+        Thickness: true,
+        Diameter: true,
+        Length: false,
+        Width: false,
+        Hardness: true,
+        Weight: true
+    };
+    if (typeof window !== 'undefined') window.otherShapeParams = otherShapeParams;
+    if (typeof selectShape === 'function') selectShape('round');
+    else currentShape = 'round';
+    if (typeof updateShapeInputs === 'function') updateShapeInputs();
+    if (typeof refreshQuickTestForm === 'function') refreshQuickTestForm();
     if (typeof sendTareOncePerSession === 'function') sendTareOncePerSession('quick-test');
     goToPage('shape-selection');
 }
@@ -1111,6 +1151,44 @@ function startRecipeCreation() {
 }
 
 // ===== SHAPE SELECTION =====
+var OTHER_PARAM_IDS = {
+    Thickness: 'other-param-thickness',
+    Diameter: 'other-param-diameter',
+    Length: 'other-param-length',
+    Width: 'other-param-width',
+    Hardness: 'other-param-hardness',
+    Weight: 'other-param-weight'
+};
+
+function getOtherShapeSelectedParams() {
+    var selected = [];
+    Object.keys(OTHER_PARAM_IDS).forEach(function (label) {
+        var el = document.getElementById(OTHER_PARAM_IDS[label]);
+        if (el && el.checked) selected.push(label);
+    });
+    return selected;
+}
+
+function setOtherShapeSectionVisible(show) {
+    var section = document.getElementById('other-shape-section');
+    if (section) section.style.display = show ? 'block' : 'none';
+    var err = document.getElementById('other-shape-error');
+    if (err) {
+        err.style.display = 'none';
+        err.textContent = '';
+    }
+}
+
+function formatShapeDisplay(shape, customName) {
+    var s = String(shape || 'round').toLowerCase();
+    if (s === 'other') {
+        var name = String(customName || customShapeName || '').trim();
+        return name ? ('Other (' + name + ')') : 'Other';
+    }
+    if (s === 'oblong') return 'Oblong';
+    return 'Round';
+}
+
 function selectShape(shape) {
     currentShape = shape;
 
@@ -1126,10 +1204,14 @@ function selectShape(shape) {
         selected.setAttribute('aria-pressed', 'true');
     }
 
+    setOtherShapeSectionVisible(shape === 'other');
+
     // Update parameter labels based on shape (if using dynamic single label, kept for compatibility)
     const paramLabel = document.getElementById('param-label-1');
     if (paramLabel) {
-        paramLabel.textContent = shape === 'round' ? 'Diameter' : 'Width & Diameter';
+        if (shape === 'round') paramLabel.textContent = 'Diameter';
+        else if (shape === 'oblong') paramLabel.textContent = 'Width & Diameter';
+        else paramLabel.textContent = 'Selected parameters';
     }
 }
 
@@ -1137,7 +1219,45 @@ function updateShapeInputs() {
     const diameterGroup = document.getElementById('param-group-diameter');
     const widthGroup = document.getElementById('param-group-width');
     const lengthGroup = document.getElementById('param-group-length');
+    const thicknessGroup = document.getElementById('param-group-thickness');
+    const hardnessGroup = document.getElementById('param-group-hardness');
+    const weightGroup = document.getElementById('param-group-weight');
     const diaLabelSpan = document.getElementById('param-diameter-label-span');
+
+    if (currentShape === 'other') {
+        if (!otherShapeParams || !otherShapeParams.length) {
+            otherShapeParams = getOtherShapeSelectedParams();
+        }
+        var selected = {};
+        (otherShapeParams || []).forEach(function (p) { selected[p] = true; });
+        if (thicknessGroup) thicknessGroup.style.display = selected.Thickness ? 'flex' : 'none';
+        if (diameterGroup) {
+            diameterGroup.style.display = selected.Diameter ? 'flex' : 'none';
+            if (diaLabelSpan) diaLabelSpan.textContent = 'Diameter';
+        }
+        if (lengthGroup) lengthGroup.style.display = selected.Length ? 'flex' : 'none';
+        if (widthGroup) widthGroup.style.display = selected.Width ? 'flex' : 'none';
+        if (hardnessGroup) hardnessGroup.style.display = selected.Hardness ? 'flex' : 'none';
+        if (weightGroup) weightGroup.style.display = selected.Weight ? 'flex' : 'none';
+        // Sync form checkboxes to Other selection (hide/uncheck non-selected)
+        [
+            ['Thickness', 'param-thickness'],
+            ['Diameter', 'param-diameter'],
+            ['Length', 'param-length'],
+            ['Width', 'param-width'],
+            ['Hardness', 'param-hardness'],
+            ['Weight', 'param-weight']
+        ].forEach(function (pair) {
+            var cb = document.getElementById(pair[1]);
+            if (!cb) return;
+            cb.checked = !!selected[pair[0]];
+        });
+        return;
+    }
+
+    if (thicknessGroup) thicknessGroup.style.display = 'flex';
+    if (hardnessGroup) hardnessGroup.style.display = 'flex';
+    if (weightGroup) weightGroup.style.display = 'flex';
 
     if (currentShape === 'oblong') {
         if (diameterGroup) diameterGroup.style.display = 'flex';
@@ -1319,9 +1439,11 @@ function getParametersForSample(sampleIndex, recipe) {
     const ps = recipe.parameterSamples || {};
     const totalSamples = parseInt(recipe.sampleSize) || 10;
     const shape = (recipe.shape || 'round').toLowerCase();
-    const paramOrder = shape === 'oblong'
-        ? ['Thickness', 'Width', 'Weight', 'Length', 'Hardness']
-        : ['Thickness', 'Diameter', 'Weight', 'Hardness'];
+    const paramOrder = shape === 'other'
+        ? ['Thickness', 'Diameter', 'Length', 'Width', 'Weight', 'Hardness']
+        : (shape === 'oblong'
+            ? ['Thickness', 'Width', 'Weight', 'Length', 'Hardness']
+            : ['Thickness', 'Diameter', 'Weight', 'Hardness']);
 
     const params = recipe.parameters || {};
     const hasParam = function (p) {
@@ -1343,6 +1465,37 @@ function getParametersForSample(sampleIndex, recipe) {
 
 function proceedToTest() {
     if (currentTest === 'quick' || currentTest === 'create-recipe') {
+        if (currentShape === 'other') {
+            var nameEl = document.getElementById('other-shape-name');
+            var errEl = document.getElementById('other-shape-error');
+            var name = nameEl ? String(nameEl.value || '').trim() : '';
+            var selectedParams = getOtherShapeSelectedParams();
+            if (!name) {
+                if (errEl) {
+                    errEl.textContent = 'Please enter the shape name.';
+                    errEl.style.display = 'block';
+                }
+                if (nameEl) nameEl.focus();
+                return;
+            }
+            if (!selectedParams.length) {
+                if (errEl) {
+                    errEl.textContent = 'Please select at least one parameter.';
+                    errEl.style.display = 'block';
+                }
+                return;
+            }
+            if (errEl) {
+                errEl.style.display = 'none';
+                errEl.textContent = '';
+            }
+            customShapeName = name;
+            otherShapeParams = selectedParams.slice();
+        } else {
+            customShapeName = '';
+            otherShapeParams = [];
+        }
+
         const titleEl = document.querySelector('#page-quick-test .section-title');
         const batchEl = document.getElementById('batch-number-group');
 
@@ -1354,17 +1507,16 @@ function proceedToTest() {
             batchEl.style.display = currentTest === 'create-recipe' ? 'none' : 'block';
         }
 
-        // Update Visible Inputs based on Shape
-        updateShapeInputs();
-
-        // Reset form when creating a new recipe
+        // Reset form when creating a new recipe / quick test, then apply shape visibility
         if (currentTest === 'create-recipe') {
             refreshQuickTestForm();
         }
-        // Quick test should always open blank (do not restore last values).
         if (currentTest === 'quick') {
             refreshQuickTestForm();
         }
+
+        // Update Visible Inputs based on Shape (after form reset)
+        updateShapeInputs();
 
         goToPage('quick-test');
         // Reset to step 1 when entering
@@ -1468,6 +1620,7 @@ function getRecipeFromForm() {
         distanceUnit: distanceUnit,
         weightUnit: weightUnit,
         shape: currentShape || 'round',
+        customShapeName: currentShape === 'other' ? (customShapeName || '') : '',
         conversionFactor: conversionFactor,
         mode: mode,
         delay: delay
@@ -1927,10 +2080,16 @@ async function loadReports(filterType) {
         currentReportFilter = 'all';
     }
 
-    const filter = (filterType === 'test' || filterType === 'validation' || filterType === 'calibration') ? filterType : 'all';
+    const filter = (filterType === 'test' || filterType === 'validation' || filterType === 'calibration' || filterType === 'unapproved')
+        ? filterType
+        : 'all';
     let reports = await getReports();
 
-    if (filter !== 'all') {
+    if (filter === 'unapproved') {
+        reports = reports.filter(function (r) {
+            return String(r.reportApprovalStatus || '').trim().toLowerCase() === 'pending';
+        });
+    } else if (filter !== 'all') {
         reports = reports.filter(r => (r.type || 'test') === filter);
     }
 
@@ -1939,7 +2098,7 @@ async function loadReports(filterType) {
 
     var theadRow = document.getElementById('reports-thead-row');
     if (theadRow) {
-        theadRow.innerHTML = '<th>SL No</th><th>Report Name</th><th>Creation Time</th><th>Action</th>';
+        theadRow.innerHTML = '<th>SL No</th><th>Report Name</th><th>Status</th><th>Creation Time</th><th>Action</th>';
     }
     var auditBar = document.getElementById('audit-filters-bar');
     if (auditBar) auditBar.style.display = 'none';
@@ -1947,7 +2106,9 @@ async function loadReports(filterType) {
     tbody.innerHTML = '';
 
     if (reports.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;padding:24px;color:#9ca3af;">No reports found.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:24px;color:#9ca3af;">' +
+            (filter === 'unapproved' ? 'No unapproved reports.' : 'No reports found.') +
+            '</td></tr>';
         return;
     }
 
@@ -1964,11 +2125,22 @@ async function loadReports(filterType) {
             }
         }
         var reportName = r.name || (r.type === 'validation' ? ('Validation - ' + (r.validationSubtype || 'load')) : (r.type === 'calibration' ? ('Calibration - ' + (r.calibrationSubtype || 'load')) : 'Report'));
+        var appr = String(r.reportApprovalStatus || '').trim().toLowerCase();
+        var statusLabel = 'Approved';
+        var statusClass = 'report-status-approved';
+        if (appr === 'pending') {
+            statusLabel = 'Unapproved';
+            statusClass = 'report-status-pending';
+        } else if (appr === 'aborted') {
+            statusLabel = 'Aborted';
+            statusClass = 'report-status-aborted';
+        }
 
         const row = document.createElement('tr');
         row.innerHTML =
             '<td>' + (i + 1) + '</td>' +
             '<td>' + reportName + '</td>' +
+            '<td><span class="report-status-badge ' + statusClass + '">' + statusLabel + '</span></td>' +
             '<td>' + dateStr + '</td>' +
             '<td><button class="reports-open-btn" onclick="openReportPreview(' + r.id + ')">Open</button></td>';
         tbody.appendChild(row);
@@ -1985,6 +2157,19 @@ function filterReports(type) {
         return;
     }
     loadReports(type);
+}
+
+function closeReportPreviewToReports() {
+    var preview = window._lastReportPreview || {};
+    var previewType = String(preview.type || '').trim().toLowerCase();
+    var appr = String(preview.reportApprovalStatus || '').trim().toLowerCase();
+    if (appr === 'pending') {
+        currentReportFilter = 'unapproved';
+    } else if (previewType === 'test' || previewType === 'validation' || previewType === 'calibration') {
+        currentReportFilter = previewType;
+    }
+    goToPage('reports');
+    if (typeof loadReports === 'function') loadReports(currentReportFilter || 'all');
 }
 
 function exportSuccessUserMessage(result, reportsPhrase) {
@@ -2363,7 +2548,7 @@ async function populateRecipePrintPreview(recipe) {
 
     setEl('recipe-print-product', recipe.productName || recipe.name || '--');
     setEl('recipe-print-batch', recipe.batchNumber || recipe.batch || '--');
-    setEl('recipe-print-shape', shape.charAt(0).toUpperCase() + shape.slice(1));
+    setEl('recipe-print-shape', formatShapeDisplay(shape, recipe.customShapeName));
     setEl('recipe-print-thickness', nonNegativeDisplay(getRecipeParamDisplay(recipe, 'Thickness')));
     var diaRow = document.getElementById('recipe-print-diameter-row');
     var lenRow = document.getElementById('recipe-print-length-row');
@@ -2372,6 +2557,11 @@ async function populateRecipePrintPreview(recipe) {
         if (lenRow) lenRow.style.display = '';
         setEl('recipe-print-length', nonNegativeDisplay(getRecipeParamDisplay(recipe, 'Length')));
         setEl('recipe-print-diameter', '--');
+    } else if (shape === 'other') {
+        if (diaRow) diaRow.style.display = '';
+        if (lenRow) lenRow.style.display = '';
+        setEl('recipe-print-diameter', nonNegativeDisplay(getRecipeParamDisplay(recipe, 'Diameter')));
+        setEl('recipe-print-length', nonNegativeDisplay(getRecipeParamDisplay(recipe, 'Length')));
     } else {
         if (diaRow) diaRow.style.display = '';
         if (lenRow) lenRow.style.display = 'none';
@@ -2388,16 +2578,19 @@ async function populateRecipePrintPreview(recipe) {
     var tolerances = recipe.parameterTolerances || {};
     var distanceUnit = recipe.distanceUnit || 'mm';
     var unit = recipe.unit || 'Newton (N)';
+    var weightUnitPrint = recipe.weightUnit || 'gm';
     var order = ['Thickness', 'Width', 'Weight', 'Diameter', 'Length', 'Hardness'];
     var rows = order.filter(function (p) {
         return (params[p] != null && params[p] !== '') || (tolerances[p] != null && Object.keys(tolerances[p]).length > 0);
     }).map(function (col) {
         var t = tolerances[col] || {};
-        var unitStr = col === 'Hardness' ? unit : distanceUnit;
-        return '<tr><th>' + col.toUpperCase() + '</th><td>' + nonNegativeDisplay(t.lowerT2 !== undefined ? t.lowerT2 : '--') + '</td><td>' + nonNegativeDisplay(t.lowerT1 !== undefined ? t.lowerT1 : '--') + '</td><td>' + nonNegativeDisplay(t.nominal !== undefined ? t.nominal : '--') + '</td><td>' + nonNegativeDisplay(t.upperT1 !== undefined ? t.upperT1 : '--') + '</td><td>' + nonNegativeDisplay(t.upperT2 !== undefined ? t.upperT2 : '--') + '</td><td>' + unitStr + '</td></tr>';
+        var unitStr = col === 'Hardness' ? unit : (col === 'Weight' ? weightUnitPrint : distanceUnit);
+        var nlt = (t.notLessThan != null && t.notLessThan !== '') ? t.notLessThan : '--';
+        var nmt = (t.notMoreThan != null && t.notMoreThan !== '') ? t.notMoreThan : '--';
+        return '<tr><th>' + col.toUpperCase() + '</th><td>' + nonNegativeDisplay(nlt) + '</td><td>' + nonNegativeDisplay(t.nominal !== undefined ? t.nominal : '--') + '</td><td>' + nonNegativeDisplay(nmt) + '</td><td>' + unitStr + '</td></tr>';
     });
     var bodyEl = document.getElementById('recipe-print-tolerance-body');
-    if (bodyEl) bodyEl.innerHTML = rows.length ? rows.join('') : '<tr><td colspan="7" style="text-align:center;">No tolerance data</td></tr>';
+    if (bodyEl) bodyEl.innerHTML = rows.length ? rows.join('') : '<tr><td colspan="5" style="text-align:center;">No tolerance data</td></tr>';
 }
 
 async function openRecipePrintPreview(recipeId) {
@@ -2548,7 +2741,9 @@ async function handleExportRecipe() {
 function getReportParamColumns(recipe, measurements) {
     var params = recipe.parameters || {};
     var shape = (recipe.shape || 'round').toLowerCase();
-    var order = ['Thickness', 'Width', 'Weight', 'Length', 'Hardness'];
+    var order = shape === 'other'
+        ? ['Thickness', 'Diameter', 'Length', 'Width', 'Weight', 'Hardness']
+        : ['Thickness', 'Width', 'Weight', 'Length', 'Hardness'];
     function hasParam(key) {
         return Object.keys(params).some(function (k) { return (k || '').toLowerCase() === (key || '').toLowerCase(); });
     }
@@ -2560,7 +2755,8 @@ function getReportParamColumns(recipe, measurements) {
         return Array.isArray(arr) && arr.length > 0;
     }
     return order.filter(function (label) {
-        var key = (label === 'Length' && shape === 'round') ? 'Diameter' : (label === 'Length' ? 'Length' : label);
+        var key = label;
+        if (label === 'Length' && shape === 'round') key = 'Diameter';
         return hasParam(key) || hasMeasurements(key);
     }).map(function (label) {
         if (label === 'Length' && shape === 'round') return 'Diameter';
@@ -2687,6 +2883,7 @@ async function populateReportPreviewDom(stored) {
     if (tdForRecipe.parameterSamples) recipe.parameterSamples = tdForRecipe.parameterSamples;
     if (tdForRecipe.parameterTolerances) recipe.parameterTolerances = tdForRecipe.parameterTolerances;
     if (tdForRecipe.shape) recipe.shape = tdForRecipe.shape;
+    if (tdForRecipe.customShapeName) recipe.customShapeName = tdForRecipe.customShapeName;
     if (tdForRecipe.mode) recipe.mode = tdForRecipe.mode;
     if (tdForRecipe.distanceUnit) recipe.distanceUnit = tdForRecipe.distanceUnit;
     if (tdForRecipe.weightUnit) recipe.weightUnit = tdForRecipe.weightUnit;
@@ -2772,27 +2969,27 @@ async function populateReportPreviewDom(stored) {
     if (settingsBody) {
         settingsBody.innerHTML = settingsRows.map(r => {
             const t = r.tol || {};
+            var nlt = (t.notLessThan != null && t.notLessThan !== '') ? t.notLessThan : '--';
+            var nmt = (t.notMoreThan != null && t.notMoreThan !== '') ? t.notMoreThan : '--';
+            var unitCell = r.param === 'Hardness' ? unit : (r.param === 'Weight' ? (recipe.weightUnit || 'gm') : (recipe.distanceUnit || 'mm'));
             return `<tr>
                 <th>${r.label}</th>
-                <td>${nonNegativeDisplay(t.lowerT2 !== undefined ? t.lowerT2 : '--')}</td>
-                <td>${nonNegativeDisplay(t.lowerT1 !== undefined ? t.lowerT1 : '--')}</td>
+                <td>${nonNegativeDisplay(nlt)}</td>
                 <td>${nonNegativeDisplay(r.nominal)}</td>
-                <td>${nonNegativeDisplay(t.upperT1 !== undefined ? t.upperT1 : '--')}</td>
-                <td>${nonNegativeDisplay(t.upperT2 !== undefined ? t.upperT2 : '--')}</td>
-                <td>${r.param === 'Hardness' ? unit : (recipe.distanceUnit || 'mm')}</td>
+                <td>${nonNegativeDisplay(nmt)}</td>
+                <td>${unitCell}</td>
             </tr>`;
         }).join('');
     }
 
-    // T1/T2 check for one value (uses shared getT1T2DisplayStatus). Returns 'PASS' | 'T2_DEVIATION' | 'FAIL'
+    // NLT/NMT check for one value. Returns 'PASS' | 'FAIL'
     function checkT1T2One(value, nominal, tol) {
         var display = typeof getT1T2DisplayStatus === 'function' ? getT1T2DisplayStatus(value, nominal, tol || {}) : 'Fail';
         if (display === 'Pass') return 'PASS';
-        if (display === 'T1-T2') return 'T2_DEVIATION';
         return 'FAIL';
     }
     function getRowResult(sampleIdx, reportParamCols, params, tolerances, meas, shape) {
-        var hasFail = false, hasT2 = false;
+        var hasFail = false;
         shape = (shape || 'round').toLowerCase();
         reportParamCols.forEach(function (col) {
             var m = meas && meas[col] ? meas[col] : null;
@@ -2806,10 +3003,8 @@ async function populateReportPreviewDom(stored) {
             if (isNaN(nominal)) return;
             var status = checkT1T2One(numVal, nominal, tol);
             if (status === 'FAIL') hasFail = true;
-            else if (status === 'T2_DEVIATION') hasT2 = true;
         });
         if (hasFail) return 'Fail';
-        if (hasT2) return 'T1-T2';
         return 'Pass';
     }
 
@@ -3813,7 +4008,11 @@ async function saveRecipe() {
         var tol = paramTolerances[label];
         var nom = tol && tol.nominal;
         var hasNominal = nom !== undefined && nom !== null && nom !== '' && (typeof nom !== 'string' || String(nom).trim() !== '');
-        if (!tol || !hasNominal) missingToleranceParams.push(label);
+        var hasLimit = tol && (
+            (tol.notLessThan != null && tol.notLessThan !== '') ||
+            (tol.notMoreThan != null && tol.notMoreThan !== '')
+        );
+        if (!tol || !hasNominal || !hasLimit) missingToleranceParams.push(label);
     });
     if (missingToleranceParams.length > 0) {
         showModal('Tolerance required', 'Please set tolerance for: ' + missingToleranceParams.join(', ') + ' before saving the recipe.');
@@ -3863,6 +4062,7 @@ async function saveRecipe() {
         distanceUnit: distanceUnit,
         weightUnit: weightUnit,
         shape: currentShape,
+        customShapeName: currentShape === 'other' ? (customShapeName || '') : '',
         conversionFactor: conversionFactor,
         mode: modeEl?.value || 'auto',
         delay: (delayEl && delayEl.value) ? delayEl.value : '',
@@ -4439,6 +4639,20 @@ async function editRecipe(recipeId) {
     currentTest = 'create-recipe';
     if (typeof window !== 'undefined') window.currentTest = 'create-recipe';
     currentShape = recipe.shape || currentShape;
+    customShapeName = recipe.customShapeName || '';
+    if (currentShape === 'other') {
+        otherShapeParams = Object.keys(recipe.parameters || {});
+        var nameEl = document.getElementById('other-shape-name');
+        if (nameEl) nameEl.value = customShapeName;
+        Object.keys(OTHER_PARAM_IDS).forEach(function (label) {
+            var el = document.getElementById(OTHER_PARAM_IDS[label]);
+            if (el) el.checked = !!((recipe.parameters || {})[label] != null);
+        });
+        setOtherShapeSectionVisible(true);
+    } else {
+        otherShapeParams = [];
+        setOtherShapeSectionVisible(false);
+    }
     goToPage('quick-test');
 
     // Populate fields and show step 1 (same as create: one page with Save)
@@ -4787,14 +5001,27 @@ function startTestRun(recipe) {
 
     if (thicknessCard) thicknessCard.style.display = ('Thickness' in params) ? 'flex' : 'none';
     if (diaCard) diaCard.style.display = (('Diameter' in params) || ('Length' in params)) ? 'flex' : 'none';
-    if (widthCard) widthCard.style.display = (shape === 'oblong' && ('Width' in params)) ? 'flex' : 'none';
+    if (widthCard) widthCard.style.display = (('Width' in params) && (shape === 'oblong' || shape === 'other')) ? 'flex' : 'none';
     if (hardnessCard) hardnessCard.style.display = ('Hardness' in params) ? 'flex' : 'none';
     if (weightCard) weightCard.style.display = ('Weight' in params) ? 'flex' : 'none';
 
-    var diaLengthVal = (shape === 'oblong' ? params.Length : params.Diameter);
+    var diaLengthLabelText = 'Diameter';
+    var diaLengthVal = params.Diameter;
+    if (shape === 'oblong') {
+        diaLengthLabelText = 'Length';
+        diaLengthVal = params.Length;
+    } else if (shape === 'other') {
+        if ('Diameter' in params) {
+            diaLengthLabelText = 'Diameter';
+            diaLengthVal = params.Diameter;
+        } else if ('Length' in params) {
+            diaLengthLabelText = 'Length';
+            diaLengthVal = params.Length;
+        }
+    }
     const diaLengthLabel = document.getElementById('run-dia-length-label');
     if (diaLengthLabel) {
-        diaLengthLabel.textContent = shape === 'oblong' ? 'Length' : 'Diameter';
+        diaLengthLabel.textContent = diaLengthLabelText;
     }
     setText('run-lengthdia-val', (diaLengthVal != null && diaLengthVal !== '') ? (function(){ var n = Number(diaLengthVal); return (isNaN(n) || n <= 0) ? '0.00' : n.toFixed(2); }()) : '--');
     setText('run-thickness-val', (params.Thickness != null && params.Thickness !== '') ? (function(){ var n = Number(params.Thickness); return (isNaN(n) || n <= 0) ? '0.00' : n.toFixed(2); }()) : '--');
@@ -4804,7 +5031,7 @@ function startTestRun(recipe) {
     if (runWeightUnitEl) runWeightUnitEl.textContent = recipe.weightUnit || 'gm';
 
     // Shape text and icon
-    setText('run-shape-val', shape.charAt(0).toUpperCase() + shape.slice(1));
+    setText('run-shape-val', formatShapeDisplay(shape, recipe.customShapeName));
     const shapeIconRound = document.getElementById('run-shape-icon-round');
     const shapeIconOblong = document.getElementById('run-shape-icon-oblong');
     if (shapeIconRound && shapeIconOblong) {
@@ -4844,9 +5071,11 @@ function startTestRun(recipe) {
 function getTestRunTableColumns(recipe) {
     var shape = ((recipe && recipe.shape) || 'round').toLowerCase();
     var params = (recipe && recipe.parameters) || {};
-    var order = shape === 'oblong'
-        ? ['Thickness', 'Width', 'Weight', 'Length', 'Hardness']
-        : ['Thickness', 'Diameter', 'Weight', 'Hardness'];
+    var order = shape === 'other'
+        ? ['Thickness', 'Diameter', 'Length', 'Width', 'Weight', 'Hardness']
+        : (shape === 'oblong'
+            ? ['Thickness', 'Width', 'Weight', 'Length', 'Hardness']
+            : ['Thickness', 'Diameter', 'Weight', 'Hardness']);
     return order.filter(function (p) {
         return Object.keys(params).some(function (k) {
             return (k || '').toLowerCase() === p.toLowerCase();
@@ -5029,8 +5258,14 @@ function getOrderedParamsForTest(recipe) {
     var params = recipe.parameters || {};
     var ps = recipe.parameterSamples || {};
     var shape = (recipe.shape || 'round').toLowerCase();
-    var order = ['Thickness', 'Width', 'Weight', 'Length', 'Hardness'];
-    if (shape !== 'oblong') order = ['Thickness', 'Diameter', 'Weight', 'Hardness'];
+    var order;
+    if (shape === 'other') {
+        order = ['Thickness', 'Diameter', 'Length', 'Width', 'Weight', 'Hardness'];
+    } else if (shape === 'oblong') {
+        order = ['Thickness', 'Width', 'Weight', 'Length', 'Hardness'];
+    } else {
+        order = ['Thickness', 'Diameter', 'Weight', 'Hardness'];
+    }
     // Case-insensitive key match; selected parameters may intentionally have blank nominal values.
     return order.filter(function (p) {
         var key = Object.keys(params).find(function (k) { return (k || '').toLowerCase() === p.toLowerCase(); });
@@ -5290,7 +5525,7 @@ async function runHardnessTestLoop() {
                             dataStatus = 'fail';
                         } else if (parsedVal != null && typeof parsedVal === 'number' && !isNaN(parsedVal) && toleranceConfig) {
                             statusText = typeof getT1T2DisplayStatus === 'function' ? getT1T2DisplayStatus(parsedVal, nominal, toleranceConfig) : '--';
-                            dataStatus = statusText === 'Pass' ? 'pass' : statusText === 'T1-T2' ? 't1-t2' : statusText === 'Fail' ? 'fail' : '';
+                            dataStatus = statusText === 'Pass' ? 'pass' : statusText === 'Fail' ? 'fail' : '';
                         }
                         statusEl.textContent = statusText;
                         if (dataStatus) statusEl.setAttribute('data-status', dataStatus); else statusEl.removeAttribute('data-status');
@@ -5785,107 +6020,31 @@ function getParamNominalForTolerance(paramName, params, tolerances) {
 }
 
 /**
- * Resolve T1/T2 config to absolute band edges on the measurement axis.
- * Auto-detect: if upperT1 or upperT2 > nominal, treat stored values as absolute limits (T2-, T1-, T1+, T2+).
- * Otherwise legacy: values are deviations from nominal (optional percentage plausibility).
- * @returns {{lowerT1Limit:number, upperT1Limit:number, lowerOuter:number, upperOuter:number, hasT2:boolean}|null}
+ * Parse optional absolute limit from NLT/NMT tolerance fields.
+ * Empty / null / undefined / blank string → null (limit ignored).
  */
-function resolveT1T2Bands(tol, nom) {
-    if (!tol || typeof tol !== 'object' || isNaN(nom)) return null;
-    var parseT = function (x) {
-        var n = parseFloat(x);
-        return isNaN(n) ? 0 : n;
-    };
-    var upperT1 = parseT(tol.upperT1);
-    var upperT2 = parseT(tol.upperT2);
-    var lowerT1 = parseT(tol.lowerT1);
-    var lowerT2 = parseT(tol.lowerT2);
-    var plausibility = (tol.plausibility || 'absolute').toLowerCase();
-    var rawL2 = lowerT2;
-    var rawU2 = upperT2;
-    var u1 = upperT1;
-    var u2 = upperT2;
-    var l1 = lowerT1;
-    var l2 = lowerT2;
-
-    var absoluteSpec = (u1 > nom) || (u2 > nom);
-
-    if (!absoluteSpec && plausibility === 'percentage' && nom !== 0) {
-        var factor = Math.abs(nom) / 100;
-        u1 *= factor;
-        u2 *= factor;
-        l1 *= factor;
-        l2 *= factor;
-    }
-    if (!absoluteSpec) {
-        u1 = Math.abs(u1);
-        u2 = Math.abs(u2);
-        l1 = Math.abs(l1);
-        l2 = Math.abs(l2);
-    }
-
-    var lowerT1Limit;
-    var upperT1Limit;
-    var lowerOuter;
-    var upperOuter;
-    var hasT2 = (rawU2 !== 0) || (rawL2 !== 0);
-
-    if (absoluteSpec) {
-        lowerT1Limit = l1;
-        upperT1Limit = u1;
-        lowerOuter = (rawL2 !== 0) ? l2 : lowerT1Limit;
-        upperOuter = (rawU2 !== 0) ? u2 : upperT1Limit;
-    } else {
-        lowerT1Limit = nom - l1;
-        upperT1Limit = nom + u1;
-        lowerOuter = nom - (rawL2 !== 0 ? l2 : l1);
-        upperOuter = nom + (rawU2 !== 0 ? u2 : u1);
-    }
-
-    return {
-        lowerT1Limit: lowerT1Limit,
-        upperT1Limit: upperT1Limit,
-        lowerOuter: lowerOuter,
-        upperOuter: upperOuter,
-        hasT2: hasT2
-    };
+function parseOptionalToleranceLimit(raw) {
+    if (raw == null || raw === '') return null;
+    var n = parseFloat(raw);
+    return isNaN(n) ? null : n;
 }
 
 /**
- * Returns display status for a single value against nominal and T1/T2 tolerance config.
- * @returns {'Pass'|'T1-T2'|'Fail'}
+ * Returns display status for a single value against Not less than / Not more than limits.
+ * Empty sides are ignored. User may set only NLT, only NMT, or both.
+ * @returns {'Pass'|'Fail'}
  */
 function getT1T2DisplayStatus(value, nominal, toleranceConfig) {
     if (value == null || (typeof value !== 'number' && isNaN(parseFloat(value)))) return 'Fail';
     var v = typeof value === 'number' ? value : parseFloat(value);
-    var nom = typeof nominal === 'number' ? nominal : parseFloat(nominal);
-    if (isNaN(v) || isNaN(nom)) return 'Fail';
+    if (isNaN(v)) return 'Fail';
     if (!toleranceConfig || typeof toleranceConfig !== 'object') return 'Fail';
-    var tol = toleranceConfig;
-    var upperT1 = parseFloat(tol.upperT1) || 0;
-    var upperT2 = parseFloat(tol.upperT2) || 0;
-    var lowerT1 = parseFloat(tol.lowerT1) || 0;
-    var lowerT2 = parseFloat(tol.lowerT2) || 0;
-    if (upperT1 === 0 && upperT2 === 0 && lowerT1 === 0 && lowerT2 === 0) {
-        var tolVal = parseFloat(tol.value) || 0;
-        var tolType = (tol.type || 'absolute').toLowerCase();
-        if (tolType === 'percentage' && nom !== 0) {
-            var devPct = Math.abs(v - nom) / Math.abs(nom) * 100;
-            return devPct <= (tolVal || 10) ? 'Pass' : 'Fail';
-        }
-        return Math.abs(v - nom) <= (tolVal || 0) ? 'Pass' : 'Fail';
-    }
-
-    var bands = resolveT1T2Bands(tol, nom);
-    if (!bands) return 'Fail';
-
-    if (!bands.hasT2) {
-        return (bands.lowerT1Limit <= v && v <= bands.upperT1Limit) ? 'Pass' : 'Fail';
-    }
-
-    if (bands.lowerT1Limit <= v && v <= bands.upperT1Limit) return 'Pass';
-    if ((bands.lowerOuter <= v && v < bands.lowerT1Limit) || (bands.upperT1Limit < v && v <= bands.upperOuter)) return 'T1-T2';
-    return 'Fail';
+    var nlt = parseOptionalToleranceLimit(toleranceConfig.notLessThan);
+    var nmt = parseOptionalToleranceLimit(toleranceConfig.notMoreThan);
+    if (nlt == null && nmt == null) return 'Fail';
+    if (nlt != null && v < nlt) return 'Fail';
+    if (nmt != null && v > nmt) return 'Fail';
+    return 'Pass';
 }
 
 function checkMeasurementAndShowFailureModalIfNeeded(value, nominal, toleranceConfig, onContinue, onEnd) {
@@ -6523,10 +6682,15 @@ function showFactoryResetConfirm() {
             if (!confirmed) return;
             apiRequest('/api/data/factory-reset', { method: 'POST', body: '{}' })
                 .then(function (result) {
-                    showModal('Factory Reset', 'Factory reset completed. All reports, recipes, and users have been deleted.');
-                    if (typeof displayRecipeList === 'function') displayRecipeList();
-                    if (typeof loadReports === 'function') loadReports();
-                    if (typeof displayMembersList === 'function') displayMembersList();
+                    currentUser = null;
+                    window.currentUser = null;
+                    try { localStorage.removeItem('currentUser'); } catch (e) {}
+                    var msg = 'Factory reset completed. All reports, recipes, users, and fingerprint enrollments have been deleted.';
+                    if (result && result.biometricClearError) {
+                        msg += ' Fingerprint sensor warning: ' + result.biometricClearError;
+                    }
+                    showModal('Factory Reset', msg);
+                    if (typeof showLoginScreen === 'function') showLoginScreen();
                 })
                 .catch(function (e) {
                     showModal('Error', 'Factory reset failed: ' + (e.message || 'Unknown error'));
@@ -6803,10 +6967,8 @@ function confirmParamSamples() {
         return;
     }
     const tolTitle = document.getElementById('param-tolerance-page-title');
-    const upperT1 = document.getElementById('param-tolerance-upper-t1');
-    const upperT2 = document.getElementById('param-tolerance-upper-t2');
-    const lowerT1 = document.getElementById('param-tolerance-lower-t1');
-    const lowerT2 = document.getElementById('param-tolerance-lower-t2');
+    const nltEl = document.getElementById('param-tolerance-not-less-than');
+    const nmtEl = document.getElementById('param-tolerance-not-more-than');
     const nominal = document.getElementById('param-tolerance-nominal');
     
     if (tolTitle && currentParamConfig) {
@@ -6844,11 +7006,8 @@ function confirmParamSamples() {
     const paramValueEl = paramValueId ? document.getElementById(paramValueId) : null;
     const paramValue = paramValueEl ? paramValueEl.value : '';
     
-    // Set tolerance values
-    if (upperT1) upperT1.value = tol.upperT1 !== undefined ? String(tol.upperT1) : '';
-    if (upperT2) upperT2.value = tol.upperT2 !== undefined ? String(tol.upperT2) : '';
-    if (lowerT1) lowerT1.value = tol.lowerT1 !== undefined ? String(tol.lowerT1) : '';
-    if (lowerT2) lowerT2.value = tol.lowerT2 !== undefined ? String(tol.lowerT2) : '';
+    if (nltEl) nltEl.value = (tol.notLessThan != null && tol.notLessThan !== '') ? String(tol.notLessThan) : '';
+    if (nmtEl) nmtEl.value = (tol.notMoreThan != null && tol.notMoreThan !== '') ? String(tol.notMoreThan) : '';
     // Pre-fill nominal with parameter value if available, otherwise use saved value
     if (nominal) {
         nominal.value = paramValue || (tol.nominal !== undefined ? String(tol.nominal) : '');
@@ -6902,7 +7061,7 @@ function validateToleranceInputField(inputEl) {
 }
 
 function confirmParamTolerance() {
-    const ids = ['param-tolerance-upper-t1', 'param-tolerance-upper-t2', 'param-tolerance-lower-t1', 'param-tolerance-lower-t2', 'param-tolerance-nominal'];
+    const ids = ['param-tolerance-not-less-than', 'param-tolerance-not-more-than', 'param-tolerance-nominal'];
     const errEl = document.getElementById('param-tolerance-error');
     for (const id of ids) {
         const el = document.getElementById(id);
@@ -6923,74 +7082,71 @@ function confirmParamTolerance() {
     }
     if (errEl) errEl.style.display = 'none';
 
-    const upperT1 = parseFloat(document.getElementById('param-tolerance-upper-t1')?.value) || 0;
-    const upperT2 = parseFloat(document.getElementById('param-tolerance-upper-t2')?.value) || 0;
-    const lowerT1 = parseFloat(document.getElementById('param-tolerance-lower-t1')?.value) || 0;
-    const lowerT2 = parseFloat(document.getElementById('param-tolerance-lower-t2')?.value) || 0;
-    const nominal = parseFloat(document.getElementById('param-tolerance-nominal')?.value) || 0;
+    const nltRaw = document.getElementById('param-tolerance-not-less-than')?.value?.trim() || '';
+    const nmtRaw = document.getElementById('param-tolerance-not-more-than')?.value?.trim() || '';
+    const nominalRaw = document.getElementById('param-tolerance-nominal')?.value?.trim() || '';
+    const notLessThan = nltRaw === '' ? null : parseFloat(nltRaw);
+    const notMoreThan = nmtRaw === '' ? null : parseFloat(nmtRaw);
+    const nominal = parseFloat(nominalRaw);
     const plausibility = document.getElementById('plausibility-absolute')?.classList.contains('active') ? 'absolute' : 'percentage';
 
-    const isAbsoluteSpec = upperT1 > nominal || upperT2 > nominal;
-    if (isAbsoluteSpec && (lowerT1 !== 0 || lowerT2 !== 0 || upperT1 !== 0 || upperT2 !== 0)) {
-        if (lowerT2 !== 0 && lowerT1 !== 0 && lowerT2 > lowerT1) {
-            if (errEl) {
-                errEl.textContent = '-T2 must be less than or equal to -T1.';
-                errEl.style.display = 'block';
-            }
-            return;
+    if (!nominalRaw || isNaN(nominal)) {
+        if (errEl) {
+            errEl.textContent = 'Please enter a nominal value.';
+            errEl.style.display = 'block';
         }
-        if (lowerT1 !== 0 && lowerT1 > nominal) {
-            if (errEl) {
-                errEl.textContent = '-T1 must be at or below nominal.';
-                errEl.style.display = 'block';
-            }
-            return;
+        document.getElementById('param-tolerance-nominal')?.focus();
+        return;
+    }
+    if (notLessThan == null && notMoreThan == null) {
+        if (errEl) {
+            errEl.textContent = 'Enter Not less than, Not more than, or both.';
+            errEl.style.display = 'block';
         }
-        if (upperT1 !== 0 && upperT1 < nominal) {
-            if (errEl) {
-                errEl.textContent = '+T1 must be at or above nominal.';
-                errEl.style.display = 'block';
-            }
-            return;
+        return;
+    }
+    if (nltRaw !== '' && isNaN(notLessThan)) {
+        if (errEl) {
+            errEl.textContent = 'Not less than must be a number.';
+            errEl.style.display = 'block';
         }
-        if (upperT2 !== 0 && upperT1 !== 0 && upperT1 > upperT2) {
-            if (errEl) {
-                errEl.textContent = '+T1 must be less than or equal to +T2.';
-                errEl.style.display = 'block';
-            }
-            return;
+        return;
+    }
+    if (nmtRaw !== '' && isNaN(notMoreThan)) {
+        if (errEl) {
+            errEl.textContent = 'Not more than must be a number.';
+            errEl.style.display = 'block';
         }
-        if (lowerT1 !== 0 && upperT1 !== 0 && lowerT1 > upperT1) {
-            if (errEl) {
-                errEl.textContent = '-T1 must be less than or equal to +T1.';
-                errEl.style.display = 'block';
-            }
-            return;
+        return;
+    }
+    if (notLessThan != null && notMoreThan != null && notLessThan > notMoreThan) {
+        if (errEl) {
+            errEl.textContent = 'Not less than must be less than or equal to Not more than.';
+            errEl.style.display = 'block';
         }
-        if (lowerT2 !== 0 && lowerT2 > nominal) {
-            if (errEl) {
-                errEl.textContent = '-T2 must be at or below nominal.';
-                errEl.style.display = 'block';
-            }
-            return;
+        return;
+    }
+    if (notLessThan != null && notLessThan > nominal) {
+        if (errEl) {
+            errEl.textContent = 'Not less than must be at or below nominal.';
+            errEl.style.display = 'block';
         }
-        if (upperT2 !== 0 && upperT2 < nominal) {
-            if (errEl) {
-                errEl.textContent = '+T2 must be at or above nominal.';
-                errEl.style.display = 'block';
-            }
-            return;
+        return;
+    }
+    if (notMoreThan != null && notMoreThan < nominal) {
+        if (errEl) {
+            errEl.textContent = 'Not more than must be at or above nominal.';
+            errEl.style.display = 'block';
         }
+        return;
     }
 
     if (currentParamConfig) {
         paramTolerances[currentParamConfig] = {
-            upperT1,
-            upperT2,
-            lowerT1,
-            lowerT2,
-            nominal,
-            plausibility
+            notLessThan: notLessThan,
+            notMoreThan: notMoreThan,
+            nominal: nominal,
+            plausibility: plausibility
         };
         // Keep parameter nominal field in sync with tolerance page (used on test run cards)
         var paramValueMap = {
@@ -7003,7 +7159,7 @@ function confirmParamTolerance() {
         };
         var paramValueId = paramValueMap[currentParamConfig];
         var paramValueEl = paramValueId ? document.getElementById(paramValueId) : null;
-        if (paramValueEl && nominal) paramValueEl.value = String(nominal);
+        if (paramValueEl) paramValueEl.value = String(nominal);
     }
     closeParamToleranceModal();
 }
@@ -7898,8 +8054,10 @@ function showProfilePasswordResetScreen(username) {
     window._passwordResetScreenMode = 'profile';
     var titleEl = document.getElementById('password-reset-page-title');
     var subEl = document.getElementById('password-reset-page-subtitle');
+    var oldWrap = document.getElementById('expired-reset-old-password-wrap');
     if (titleEl) titleEl.textContent = 'Change Password';
     if (subEl) subEl.textContent = 'Enter current password and choose a new one.';
+    if (oldWrap) oldWrap.style.display = '';
     if (typeof goToPage === 'function') goToPage('password-expired-reset');
     setTimeout(function () {
         _preparePasswordResetFields(username, 'expired-reset-old-password');
@@ -7907,6 +8065,25 @@ function showProfilePasswordResetScreen(username) {
     setTimeout(function () {
         _preparePasswordResetFields(username, null);
     }, 350);
+}
+
+function showAdminUnlockPasswordResetScreen(memberId, username) {
+    window._adminUnlockMemberId = memberId;
+    window._passwordExpiredUsername = username || '';
+    window._mandatoryPasswordResetPending = false;
+    window._passwordResetScreenMode = 'admin-unlock';
+    var titleEl = document.getElementById('password-reset-page-title');
+    var subEl = document.getElementById('password-reset-page-subtitle');
+    var oldWrap = document.getElementById('expired-reset-old-password-wrap');
+    if (titleEl) titleEl.textContent = 'Set New Password';
+    if (subEl) subEl.textContent = 'Account unlocked. Set a new password for this profile (current password not required).';
+    if (oldWrap) oldWrap.style.display = 'none';
+    if (typeof goToPage === 'function') goToPage('password-expired-reset');
+    setTimeout(function () {
+        _preparePasswordResetFields(username, null);
+        var oldEl = document.getElementById('expired-reset-old-password');
+        if (oldEl) oldEl.value = '';
+    }, 60);
 }
 
 function submitPasswordResetFromLoginPage() {
@@ -7922,12 +8099,12 @@ function submitExpiredPasswordReset() {
         document.getElementById('password-expired-new') || document.getElementById('pwd-reset-new') || {}).value || '';
     var p2 = (document.getElementById('expired-reset-confirm-password') ||
         document.getElementById('password-expired-confirm') || document.getElementById('pwd-reset-confirm') || {}).value || '';
-    if (!oldPwd) {
+    if (mode !== 'admin-unlock' && !oldPwd) {
         kioskAlert('Enter your current password.');
         return;
     }
     if (!p1 || p1 !== p2) { kioskAlert('Passwords do not match.'); return; }
-    if (oldPwd === p1) {
+    if (mode !== 'admin-unlock' && oldPwd === p1) {
         kioskAlert('New password must be different from current password.');
         return;
     }
@@ -7936,6 +8113,40 @@ function submitExpiredPasswordReset() {
         if (strengthErr) { kioskAlert(strengthErr); return; }
     }
     var base = (typeof API_BASE !== 'undefined' ? API_BASE : '');
+
+    if (mode === 'admin-unlock') {
+        var mid = window._adminUnlockMemberId;
+        if (!mid) {
+            kioskAlert('No unlocked member selected.');
+            return;
+        }
+        var headersUnlock = { 'Content-Type': 'application/json' };
+        try {
+            var cuU = window.currentUser || null;
+            if (cuU) {
+                if (cuU.role) headersUnlock['X-User-Role'] = cuU.role;
+                if (cuU.name) headersUnlock['X-User-Name'] = cuU.name;
+                if (cuU.username) headersUnlock['X-User-Username'] = cuU.username;
+            }
+        } catch (eU) { /* ignore */ }
+        fetch(base + '/api/data/members/' + mid + '/reset-password', {
+            method: 'POST',
+            headers: headersUnlock,
+            body: JSON.stringify({ password: p1, confirmPassword: p2 })
+        }).then(function (r) { return r.json().then(function (b) { return { ok: r.ok, body: b }; }); })
+          .then(function (res) {
+            if (res.ok) {
+                window._passwordResetScreenMode = '';
+                window._adminUnlockMemberId = null;
+                kioskAlert('Password set. The user can log in with the new password.');
+                if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
+                if (typeof goToPage === 'function') goToPage('manage-members');
+            } else {
+                kioskAlert((res.body && (res.body.error || res.body.message)) || 'Password reset failed');
+            }
+          }).catch(function (e) { kioskAlert(e.message || 'Password reset failed'); });
+        return;
+    }
 
     if (mode === 'profile') {
         var headers = { 'Content-Type': 'application/json' };

@@ -401,7 +401,7 @@ def _json_write_lock_for(filepath: pathlib.Path) -> threading.Lock:
         return lock
 
 
-def _save_json_file(filepath: pathlib.Path, data):
+def _save_json_file(filepath: pathlib.Path, data, backup=True):
     """Atomic JSON write (unique temp + fsync + replace).
 
     VFAT + concurrent writers previously shared one ``*.json.tmp`` path, so one
@@ -436,7 +436,7 @@ def _save_json_file(filepath: pathlib.Path, data):
                         os.fsync(f.fileno())
                     except OSError:
                         pass
-                if filepath.exists():
+                if backup and filepath.exists():
                     try:
                         os.replace(filepath, bak_path)
                     except OSError:
@@ -490,6 +490,9 @@ def list_recipes(filter_type=None, status: str = "active"):
     """List recipes, optionally filtered by type and active/disabled status."""
     recipes_path = _get_storage_path("recipes.json")
     recipes = _load_json_file(recipes_path, default=[])
+    if not isinstance(recipes, list):
+        recipes = []
+    recipes = _recover_list_from_sd_if_usb_empty("recipes.json", recipes)
     if not isinstance(recipes, list):
         recipes = []
     recipes = [_normalize_recipe_record(r) for r in recipes]
@@ -555,6 +558,7 @@ def save_recipe(recipe_data: Dict[str, Any]) -> int:
                         recipe_data.pop(key, None)
                 recipes[i] = recipe_data
                 _save_json_file(recipes_path, recipes)
+                _mirror_critical_list("recipes.json", recipes)
                 return recipe_id
 
     if recipe_id and not is_update:
@@ -567,6 +571,7 @@ def save_recipe(recipe_data: Dict[str, Any]) -> int:
         recipes.append(recipe_data)
 
     _save_json_file(recipes_path, recipes)
+    _mirror_critical_list("recipes.json", recipes)
     return recipe_id
 
 
@@ -590,6 +595,7 @@ def disable_recipe(recipe_id: int, disabled_by: Optional[str] = None, disabled_b
                 updated["disabledByUsername"] = str(disabled_by_username or "").strip() or "--"
             recipes[i] = updated
             _save_json_file(recipes_path, recipes)
+            _mirror_critical_list("recipes.json", recipes)
             return updated
     return None
 
@@ -606,12 +612,130 @@ def enable_recipe(recipe_id: int):
                 updated.pop(key, None)
             recipes[i] = updated
             _save_json_file(recipes_path, recipes)
+            _mirror_critical_list("recipes.json", recipes)
             return updated
     return None
 
 
 
 
+
+
+def _load_user_groups_raw() -> list:
+    path = _get_storage_path("userGroups.json")
+    data = _load_json_file(path, default={"groups": []})
+    if isinstance(data, list):
+        return data
+    if isinstance(data, dict):
+        groups = data.get("groups")
+        return groups if isinstance(groups, list) else []
+    return []
+
+
+def _save_user_groups_raw(groups: list) -> None:
+    path = _get_storage_path("userGroups.json")
+    _save_json_file(path, {"groups": groups if isinstance(groups, list) else []})
+
+
+def list_user_groups(status: str = "active") -> list:
+    groups = _load_user_groups_raw()
+    want = str(status or "active").strip().lower()
+    out = []
+    for g in groups:
+        if not isinstance(g, dict):
+            continue
+        st = str(g.get("status") or "active").strip().lower()
+        if want == "all" or st == want:
+            out.append(g)
+    return out
+
+
+def save_user_group(group_data: Dict[str, Any]) -> int:
+    groups = _load_user_groups_raw()
+    name = str((group_data or {}).get("name") or "").strip()
+    if not name:
+        raise ValueError("Group name is required.")
+    allow = (group_data or {}).get("allow") or []
+    if not isinstance(allow, list) or not allow:
+        raise ValueError("Select at least one permission for the group.")
+    allow_clean = [str(k).strip() for k in allow if str(k).strip()]
+    group_id = (group_data or {}).get("id")
+    now = datetime.utcnow().isoformat() + "Z"
+    if group_id is not None:
+        for i, g in enumerate(groups):
+            if int(g.get("id") or 0) == int(group_id):
+                updated = dict(g)
+                updated["name"] = name
+                updated["allow"] = allow_clean
+                updated["status"] = str(g.get("status") or "active")
+                updated["updatedAt"] = now
+                groups[i] = updated
+                _save_user_groups_raw(groups)
+                return int(group_id)
+        raise ValueError("Group not found")
+    active_count = 0
+    for g in groups:
+        if str(g.get("status") or "active").strip().lower() == "active":
+            active_count += 1
+    if active_count >= 10:
+        raise ValueError("Maximum of 10 profile power groups allowed.")
+    next_id = 1
+    for g in groups:
+        try:
+            next_id = max(next_id, int(g.get("id") or 0) + 1)
+        except (TypeError, ValueError):
+            pass
+    groups.append({
+        "id": next_id,
+        "name": name,
+        "allow": allow_clean,
+        "status": "active",
+        "createdAt": now,
+        "updatedAt": now,
+    })
+    _save_user_groups_raw(groups)
+    return next_id
+
+
+def disable_user_group(group_id: int) -> Dict[str, Any]:
+    groups = _load_user_groups_raw()
+    for i, g in enumerate(groups):
+        if int(g.get("id") or 0) == int(group_id):
+            updated = dict(g)
+            updated["status"] = "disabled"
+            updated["updatedAt"] = datetime.utcnow().isoformat() + "Z"
+            groups[i] = updated
+            _save_user_groups_raw(groups)
+            return updated
+    raise ValueError("Group not found")
+
+
+
+def enable_user_group(group_id: int) -> Dict[str, Any]:
+    """Re-enable a disabled user group. Caps active groups at 10."""
+    groups = _load_user_groups_raw()
+    target = None
+    target_idx = None
+    active_count = 0
+    for i, g in enumerate(groups):
+        st = str(g.get("status") or "active").strip().lower()
+        if st == "active":
+            active_count += 1
+        if int(g.get("id") or 0) == int(group_id):
+            target = g
+            target_idx = i
+    if target is None:
+        raise ValueError("Group not found")
+    if str(target.get("status") or "active").strip().lower() == "active":
+        return dict(target)
+    if active_count >= 10:
+        raise ValueError("Maximum of 10 profile power groups allowed.")
+    updated = dict(target)
+    updated["status"] = "active"
+    updated["updatedAt"] = datetime.utcnow().isoformat() + "Z"
+    groups[target_idx] = updated
+    _save_user_groups_raw(groups)
+    return updated
 
 
 def list_disabled_recipes():
@@ -641,6 +765,7 @@ def archive_disabled_recipe(recipe, disabled_by=None, disabled_by_username=None,
                 r["disableApprovalRemarks"] = disable_approval_remarks
             recipes[i] = r
             _save_json_file(_get_storage_path("recipes.json"), recipes)
+            _mirror_critical_list("recipes.json", recipes)
             break
     return True
 
@@ -653,10 +778,74 @@ def restore_disabled_recipe(recipe_id: int):
 # =================== REPORT OPERATIONS ==========================
 
 
+def _reports_mirror_path() -> pathlib.Path:
+    return _app_root_storage_dir() / "reports.json"
+
+
+def _recipes_mirror_path() -> pathlib.Path:
+    return _app_root_storage_dir() / "recipes.json"
+
+
+def _json_list_score(data) -> int:
+    if not isinstance(data, list):
+        return -1
+    return len(data)
+
+
+def _mirror_critical_list(filename: str, data) -> None:
+    """Keep a durable SD copy of critical list JSON; only when USB write is the source of truth."""
+    if filename not in ("reports.json", "recipes.json", "members.json"):
+        return
+    try:
+        mirror = _app_root_storage_dir() / filename
+        mirror.parent.mkdir(parents=True, exist_ok=True)
+        canonical = _get_storage_path(filename)
+        try:
+            if mirror.resolve() == canonical.resolve():
+                return
+        except OSError:
+            if str(mirror) == str(canonical):
+                return
+        _save_json_file(mirror, data, backup=True)
+    except OSError as e:
+        _log.error("%s SD mirror write failed: %s", filename, e)
+
+
+def _recover_list_from_sd_if_usb_empty(filename: str, usb_data):
+    """If USB list is empty/missing but SD has richer valid JSON, restore USB when writable."""
+    if isinstance(usb_data, list) and len(usb_data) > 0:
+        return usb_data
+    mirror = _app_root_storage_dir() / filename
+    if not mirror.is_file():
+        return usb_data if isinstance(usb_data, list) else []
+    try:
+        with open(mirror, "r", encoding="utf-8") as f:
+            sd_data = json.load(f)
+    except Exception:
+        return usb_data if isinstance(usb_data, list) else []
+    if not isinstance(sd_data, list) or not sd_data:
+        return usb_data if isinstance(usb_data, list) else []
+    # Prefer SD when USB is empty placeholder.
+    if storage_is_writable():
+        try:
+            _save_json_file(_get_storage_path(filename), sd_data, backup=False)
+            _log.warning("restored empty USB %s from SD mirror (%s rows)", filename, len(sd_data))
+        except OSError as e:
+            _log.error("could not restore USB %s from SD: %s", filename, e)
+    return list(sd_data)
+
+
 def _load_reports_raw():
-    """Load every stored report (including pending approval drafts)."""
+    """Load every stored report (including pending approval drafts).
+
+    If the internal USB copy was wiped empty by a dirty remount, recover from the
+    SD-card mirror and promote back to USB only when the stick is writable.
+    """
     reports_path = _get_storage_path("reports.json")
     reports = _load_json_file(reports_path, default=[])
+    if not isinstance(reports, list):
+        reports = []
+    reports = _recover_list_from_sd_if_usb_empty("reports.json", reports)
     if not isinstance(reports, list):
         reports = []
     return reports
@@ -726,6 +915,7 @@ def save_report(report_data: Dict[str, Any]) -> int:
     if not found:
         reports.append(report_data)
     _save_json_file(reports_path, reports)
+    _mirror_critical_list("reports.json", reports)
     return report_id
 
 
@@ -737,6 +927,7 @@ def delete_report(report_id: int) -> bool:
     reports = [r for r in reports if r.get("id") != report_id]
     if len(reports) < original_len:
         _save_json_file(reports_path, reports)
+        _mirror_critical_list("reports.json", reports)
         return True
     return False
 
@@ -805,6 +996,13 @@ def _sync_members_storage() -> None:
         pass
 
     canon_data = _read_members_candidate(canonical)
+    try:
+        canon_size = canonical.stat().st_size if canonical.exists() else 0
+    except OSError:
+        canon_size = 0
+    # Valid empty [] after factory reset must not be overwritten from bak/mirror.
+    if canon_size > 0 and isinstance(canon_data, list) and not _members_list_is_valuable(canon_data):
+        return
     bak_data = _read_members_candidate(bak)
     mirror_data = _read_members_candidate(mirror)
     best = _best_members_candidate(canon_data, bak_data, mirror_data)
@@ -823,12 +1021,20 @@ def _sync_members_storage() -> None:
 
 
 def _load_members_raw() -> List[Dict[str, Any]]:
-    """Load members with bak/mirror recovery if the USB file was wiped empty."""
+    """Load members with bak/mirror recovery only when the USB file is missing/corrupt.
+
+    A readable empty list ``[]`` is a valid factory-reset result and must NOT be
+    replaced from bak/mirror — that resurrected old users (and their fingerprint IDs).
+    """
     canonical = _get_storage_path("members.json")
     mirror = _members_mirror_path()
     bak = canonical.with_suffix(canonical.suffix + ".bak")
     canon_data = _read_members_candidate(canonical)
-    if _members_list_is_valuable(canon_data):
+    try:
+        canon_size = canonical.stat().st_size if canonical.exists() else 0
+    except OSError:
+        canon_size = 0
+    if canon_size > 0 and isinstance(canon_data, list):
         return list(canon_data)
     best = _best_members_candidate(
         canon_data,
@@ -871,25 +1077,27 @@ def _save_members_raw(members: List[Dict[str, Any]], allow_empty: bool = False) 
                 ),
             )
             return
-    _save_json_file(members_path, members)
+    keep_backup = not (allow_empty and not _members_list_is_valuable(members))
+    _save_json_file(members_path, members, backup=keep_backup)
     if mirror.resolve() != members_path.resolve():
         try:
             mirror.parent.mkdir(parents=True, exist_ok=True)
-            _save_json_file(mirror, members)
+            _save_json_file(mirror, members, backup=keep_backup)
         except OSError as e:
             _log.error("members mirror write failed: %s", e)
-    # Intentional wipe: clear bak copies so sync/load cannot restore old profiles.
+    # Intentional wipe: delete bak copies so durability recovery cannot restore old profiles.
     if allow_empty and not _members_list_is_valuable(members):
-        for path in (bak, mirror.with_suffix(mirror.suffix + ".bak")):
+        for path in (
+            bak,
+            mirror.with_suffix(mirror.suffix + ".bak"),
+            pathlib.Path(str(bak) + ".bak"),
+            pathlib.Path(str(mirror) + ".bak"),
+        ):
             try:
                 if path.exists():
-                    _save_json_file(path, [])
+                    path.unlink()
             except OSError as e:
                 _log.error("members bak wipe failed for %s: %s", path, e)
-                try:
-                    path.unlink()
-                except OSError:
-                    pass
 
 
 def wipe_members_storage() -> int:
@@ -904,7 +1112,7 @@ def wipe_members_storage() -> int:
                 continue
             for p in base.glob("members.json*"):
                 name = p.name
-                if name in ("members.json", "members.json.bak"):
+                if name == "members.json":
                     continue
                 if ".wiped_" in name or ".empty_" in name or name.endswith(".tmp"):
                     try:
@@ -1466,7 +1674,11 @@ def get_member_by_fingerprint_template(template_id: int) -> Optional[Dict[str, A
 
 
 def get_next_fingerprint_template_id(max_templates: int = 1000) -> int:
-    """Find next available template id in [1, max_templates]."""
+    """Find next available template id in [1, max_templates].
+
+    Skips IDs still occupied on the R307 so a new enroll cannot reuse an old
+    fingerprint that factory reset failed to erase.
+    """
     used = set()
     for m in list_members():
         t = m.get("fingerprintTemplateId")
@@ -1478,10 +1690,41 @@ def get_next_fingerprint_template_id(max_templates: int = 1000) -> int:
                 used.add(tid)
         except (TypeError, ValueError):
             continue
+    try:
+        import biometric_service as _bio
+        for tid in _bio.list_occupied_template_ids(max_templates=max_templates) or []:
+            try:
+                used.add(int(tid))
+            except (TypeError, ValueError):
+                continue
+    except Exception:
+        pass
     for candidate in range(1, max_templates + 1):
         if candidate not in used:
             return candidate
     raise ValueError("No biometric template slots available.")
+
+
+def resolve_enroll_template_id(
+    member: Dict[str, Any],
+    template_id_raw: Any = None,
+    max_templates: int = 1000,
+) -> int:
+    """Reuse this member's existing sensor slot when re-enrolling; else next free id."""
+    if template_id_raw is not None:
+        tid = int(template_id_raw)
+        if 1 <= tid <= max_templates:
+            return tid
+        raise ValueError("templateId must be between 1 and {}.".format(max_templates))
+    existing = member.get("fingerprintTemplateId")
+    if existing is not None:
+        try:
+            tid = int(existing)
+            if 1 <= tid <= max_templates:
+                return tid
+        except (TypeError, ValueError):
+            pass
+    return get_next_fingerprint_template_id(max_templates=max_templates)
 
 
 def _save_member_record(updated: Dict[str, Any]) -> None:
@@ -1651,6 +1894,18 @@ def factory_reset() -> Dict[str, Any]:
         if tr_bak.exists():
             tr_bak.unlink()
     except OSError:
+        pass
+    
+    ug_path = _get_storage_path("userGroups.json")
+    try:
+        _save_json_file(ug_path, {"groups": []})
+    except Exception:
+        pass
+    try:
+        ug_bak = ug_path.with_suffix(ug_path.suffix + ".bak")
+        if ug_bak.exists():
+            ug_bak.unlink()
+    except Exception:
         pass
     return {
         "deleted": {

@@ -18,8 +18,8 @@
     </script>
     <link rel="stylesheet" href="base.css">
     <link rel="stylesheet" href="layout.css?v=20261021a">
-    <link rel="stylesheet" href="components.css?v=20261021b">
-    <link rel="stylesheet" href="styles.css?v=20261021b">
+    <link rel="stylesheet" href="components.css?v=20261107u">
+    <link rel="stylesheet" href="styles.css?v=20261107u">
 </head>
 
 <body>
@@ -319,7 +319,7 @@
                 <div class="page" id="page-shape-selection">
                     <div class="shape-selection-container">
                         <h2 class="section-title">Choose shape of the tablet</h2>
-                        <p class="shape-selection-subtitle">Select Oblong or Round, then continue</p>
+                        <p class="shape-selection-subtitle">Select Oblong, Round, or Other, then continue</p>
 
                         <div class="shape-options">
                             <button type="button" class="shape-card" id="shape-oblong" onclick="selectShape('oblong')" aria-pressed="false">
@@ -342,6 +342,33 @@
                                 </div>
                                 <span class="shape-label">Round</span>
                             </button>
+
+                            <button type="button" class="shape-card" id="shape-other" onclick="selectShape('other')" aria-pressed="false">
+                                <div class="shape-visual" aria-hidden="true">
+                                    <svg width="140" height="90" viewBox="0 0 140 90">
+                                        <polygon points="70,12 118,40 100,78 40,78 22,40" fill="currentColor" opacity="0.85" />
+                                        <line x1="70" y1="12" x2="70" y2="78" stroke="rgba(255,255,255,0.45)" stroke-width="1.25" />
+                                    </svg>
+                                </div>
+                                <span class="shape-label">Other</span>
+                            </button>
+                        </div>
+
+                        <div id="other-shape-section" class="other-shape-section" style="display: none;">
+                            <div class="form-group other-shape-name-group">
+                                <label for="other-shape-name">Shape name</label>
+                                <input type="text" id="other-shape-name" class="input-field" placeholder="Enter shape name" maxlength="64">
+                            </div>
+                            <p class="other-shape-params-label">Parameters to measure</p>
+                            <div class="other-shape-params-grid">
+                                <label class="checkbox-label"><input type="checkbox" id="other-param-thickness" value="Thickness"><span>Thickness</span></label>
+                                <label class="checkbox-label"><input type="checkbox" id="other-param-diameter" value="Diameter"><span>Diameter</span></label>
+                                <label class="checkbox-label"><input type="checkbox" id="other-param-length" value="Length"><span>Length</span></label>
+                                <label class="checkbox-label"><input type="checkbox" id="other-param-width" value="Width"><span>Width</span></label>
+                                <label class="checkbox-label"><input type="checkbox" id="other-param-hardness" value="Hardness"><span>Hardness</span></label>
+                                <label class="checkbox-label"><input type="checkbox" id="other-param-weight" value="Weight"><span>Weight</span></label>
+                            </div>
+                            <p id="other-shape-error" class="other-shape-error" style="display: none;"></p>
                         </div>
 
                         <button type="button" class="btn btn-primary shape-next-btn" onclick="proceedToTest()">Next</button>
@@ -565,7 +592,7 @@
                         <h2 id="param-tolerance-page-title" class="param-tolerance-title">Tolerance for Thickness</h2>
                         <div class="param-tolerance-body">
                             <div class="tolerance-layout tolerance-layout-page">
-                                <!-- Left Column: Negative Tolerance -->
+                                <!-- Left Column: Not less than -->
                                 <div class="tolerance-column tolerance-negative">
                                     <div class="tolerance-button tolerance-minus-btn">
                                         <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="3" stroke-linecap="round">
@@ -574,18 +601,8 @@
                                     </div>
                                     <div class="tolerance-fields-group">
                                         <div class="tolerance-field-item">
-                                            <label class="tolerance-field-label">-T1</label>
-                                            <input type="text" id="param-tolerance-lower-t1" class="tolerance-input-field" inputmode="decimal" placeholder="Enter value" oninput="validateToleranceInputField(this)">
-                                        </div>
-                                        <div class="tolerance-field-item">
-                                            <label class="tolerance-field-label">-T2</label>
-                                            <input type="text" id="param-tolerance-lower-t2" class="tolerance-input-field" inputmode="decimal" placeholder="Enter value" oninput="validateToleranceInputField(this)">
-                                        </div>
-                                        <div class="tolerance-field-item" style="display: none;">
-                                            <input type="text" id="param-tolerance-lower-t2-second" class="tolerance-input-field" inputmode="decimal" placeholder="Enter value">
-                                        </div>
-                                        <div class="tolerance-field-item" style="display: none;">
-                                            <input type="text" id="param-tolerance-lower-t1-second" class="tolerance-input-field" inputmode="decimal" placeholder="Enter value">
+                                            <label class="tolerance-field-label">Not less than</label>
+                                            <input type="text" id="param-tolerance-not-less-than" class="tolerance-input-field" inputmode="decimal" placeholder="Enter value" oninput="validateToleranceInputField(this)">
                                         </div>
                                     </div>
                                 </div>
@@ -612,7 +629,7 @@
                                     </div>
                                 </div>
 
-                                <!-- Right Column: Positive Tolerance -->
+                                <!-- Right Column: Not more than -->
                                 <div class="tolerance-column tolerance-positive">
                                     <div class="tolerance-button tolerance-plus-btn">
                                         <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="3" stroke-linecap="round">
@@ -622,18 +639,8 @@
                                     </div>
                                     <div class="tolerance-fields-group">
                                         <div class="tolerance-field-item">
-                                            <label class="tolerance-field-label">+T1</label>
-                                            <input type="text" id="param-tolerance-upper-t1" class="tolerance-input-field" inputmode="decimal" placeholder="Enter value" oninput="validateToleranceInputField(this)">
-                                        </div>
-                                        <div class="tolerance-field-item">
-                                            <label class="tolerance-field-label">+T2</label>
-                                            <input type="text" id="param-tolerance-upper-t2" class="tolerance-input-field" inputmode="decimal" placeholder="Enter value" oninput="validateToleranceInputField(this)">
-                                        </div>
-                                        <div class="tolerance-field-item" style="display: none;">
-                                            <input type="text" id="param-tolerance-upper-t1-second" class="tolerance-input-field" inputmode="decimal" placeholder="Enter value">
-                                        </div>
-                                        <div class="tolerance-field-item" style="display: none;">
-                                            <input type="text" id="param-tolerance-upper-t2-second" class="tolerance-input-field" inputmode="decimal" placeholder="Enter value">
+                                            <label class="tolerance-field-label">Not more than</label>
+                                            <input type="text" id="param-tolerance-not-more-than" class="tolerance-input-field" inputmode="decimal" placeholder="Enter value" oninput="validateToleranceInputField(this)">
                                         </div>
                                     </div>
                                 </div>
@@ -906,6 +913,14 @@
                                 </svg>
                                 <span>Calibration Reports</span>
                             </button>
+                            <button class="reports-filter-btn reports-filter-unapproved" onclick="filterReports('unapproved')">
+                                <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <circle cx="12" cy="12" r="10"></circle>
+                                    <line x1="12" y1="8" x2="12" y2="12"></line>
+                                    <line x1="12" y1="16" x2="12.01" y2="16"></line>
+                                </svg>
+                                <span>Unapproved Reports</span>
+                            </button>
                                                         <button class="reports-filter-btn reports-filter-audit" onclick="filterReports('audit')">
                                 <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                     <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
@@ -941,7 +956,7 @@
                                 <option value="Admin">Admin</option>
                                 <option value="Supervisor">Reviewer</option>
                                 <option value="QA">QA</option>
-                                <option value="User">User</option>
+                                <option value="">User</option>
                                 <option value="--">--</option>
                             </select>
                             <label>Action</label>
@@ -1034,11 +1049,9 @@
                                 <thead>
                                     <tr>
                                         <th></th>
-                                        <th>T2-</th>
-                                        <th>T1-</th>
+                                        <th>Not less than</th>
                                         <th>NOMINAL</th>
-                                        <th>T1+</th>
-                                        <th>T2+</th>
+                                        <th>Not more than</th>
                                         <th>UNIT</th>
                                     </tr>
                                 </thead>
@@ -1140,11 +1153,9 @@
                                 <thead>
                                     <tr>
                                         <th></th>
-                                        <th>T2-</th>
-                                        <th>T1-</th>
+                                        <th>Not less than</th>
                                         <th>NOMINAL</th>
-                                        <th>T1+</th>
-                                        <th>T2+</th>
+                                        <th>Not more than</th>
                                         <th>UNIT</th>
                                     </tr>
                                 </thead>
@@ -1272,7 +1283,7 @@
                                 <button class="btn-export" onclick="handleExportReport()">Export to USB</button>
                                 <button class="btn-action" id="btn-preview-recipe" onclick="handlePreviewRecipe()">Preview Recipe</button>
                             </div>
-                            <button class="btn-close" onclick="goBack()">Close</button>
+                            <button class="btn-close" onclick="closeReportPreviewToReports()">Close</button>
                         </div>
                     </div>
                 </div>
@@ -1316,6 +1327,19 @@
                                 </svg>
                             </div>
                             <h3>Manage Recipe</h3>
+                        </button>
+
+                        <button class="settings-card settings-user-groups" onclick="manageUserGroups(); if (typeof displayUserGroupsList === 'function') displayUserGroupsList();">
+                            <div class="settings-icon">
+                                <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                    stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+                                    <circle cx="9" cy="7" r="4"></circle>
+                                    <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
+                                    <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+                                </svg>
+                            </div>
+                            <h3>Profile Powers</h3>
                         </button>
 
                         <button class="settings-card settings-disable" onclick="goToPage('disable-recipes')">
@@ -1788,7 +1812,14 @@
                                 <button type="button" class="role-btn" data-role="QA" onclick="selectRole('QA')">QA</button>
                                 <button type="button" class="role-btn" data-role="Admin" onclick="selectRole('Admin')">Admin</button>
                             </div>
-                            <input type="hidden" id="selected-role" value="User">
+                            <input type="hidden" id="selected-role" value="">
+                        </div>
+
+                        <div class="form-group full-width" id="add-member-user-group-wrap" style="margin: 12px 0;">
+                            <label for="add-member-user-group">Profile Power <span style="color:#b91c1c;">*</span></label>
+                            <select id="add-member-user-group" class="input-field" onchange="if (typeof applySelectedUserGroupToMemberForm === 'function') applySelectedUserGroupToMemberForm()">
+                                <option value="">— Select profile power —</option>
+                            </select>
                         </div>
 
                         <div id="add-member-permissions-panel" class="permissions-panel is-hidden">
@@ -2039,6 +2070,79 @@
                     </div>
                 </div>
 
+                <div class="page" id="page-manage-user-groups">
+                    <div class="manage-recipes-container">
+                        <div class="members-header-row" style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px;flex-wrap:wrap;">
+                            <h2 class="section-title" style="margin:0;">Manage Profile Powers</h2>
+                            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                                <button class="btn member-status-btn member-status-btn-current" disabled>Active Groups</button>
+                                <button class="btn member-status-btn member-status-btn-disabled" onclick="goToPage('disabled-user-groups'); if (typeof displayUserGroupsList === 'function') displayUserGroupsList({ status: 'disabled' });">Disabled Groups</button>
+                                <button class="btn btn-primary" onclick="startUserGroupCreation()">Create Profile Power</button>
+                            </div>
+                        </div>
+                        <div id="user-groups-empty-state" class="empty-state" style="display:none;">No active profile powers yet. Create one to use as a permission blueprint.</div>
+                        <table id="user-groups-table" class="members-table" style="width:100%;">
+                            <thead>
+                                <tr>
+                                    <th>Group Name</th>
+                                    <th>Permissions</th>
+                                    <th>Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody id="user-groups-table-body"></tbody>
+                        </table>
+                    </div>
+                </div>
+
+                
+                <div class="page" id="page-disabled-user-groups">
+                    <div class="manage-recipes-container">
+                        <div class="members-header-row" style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px;flex-wrap:wrap;">
+                            <h2 class="section-title" style="margin:0;">Disabled Profile Powers</h2>
+                            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                                <button class="btn member-status-btn" onclick="goToPage('manage-user-groups'); if (typeof displayUserGroupsList === 'function') displayUserGroupsList({ status: 'active' });">Active Groups</button>
+                                <button class="btn member-status-btn member-status-btn-disabled member-status-btn-current" disabled>Disabled Groups</button>
+                            </div>
+                        </div>
+                        <div id="disabled-user-groups-empty-state" class="empty-state" style="display:none;">No disabled profile powers.</div>
+                        <table id="disabled-user-groups-table" class="members-table" style="width:100%;">
+                            <thead>
+                                <tr>
+                                    <th>Group Name</th>
+                                    <th>Permissions</th>
+                                    <th>Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody id="disabled-user-groups-table-body"></tbody>
+                        </table>
+                    </div>
+                </div>
+
+<div class="page" id="page-edit-user-group">
+                    <div class="add-member-container">
+                        <h2 class="section-title" id="user-group-page-title">Create Profile Power</h2>
+                        <div class="add-member-form form-grid">
+                            <div class="form-group full-width">
+                                <label for="user-group-name">Group Name</label>
+                                <input type="text" id="user-group-name" class="input-field"
+                                    placeholder="e.g. Reviewer Pack"
+                                    onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
+                            </div>
+                        </div>
+                        <div class="permissions-panel" style="margin-top:16px;">
+                            <div class="permissions-panel-header">
+                                <label>Group functionalities</label>
+                                <span class="permissions-panel-subtitle">Select the permissions this profile power grants.</span>
+                            </div>
+                            <div id="user-group-permission-cards-grid" class="permission-cards-grid"></div>
+                        </div>
+                        <div class="add-member-actions members-actions-row">
+                            <button type="button" class="btn btn-primary" onclick="saveUserGroupForm()">Save Group</button>
+                            <button type="button" class="btn btn-secondary" onclick="goToPage('manage-user-groups'); if (typeof displayUserGroupsList === 'function') displayUserGroupsList();">Cancel</button>
+                        </div>
+                    </div>
+                </div>
+
 <!-- CFR from Friability shell: page-password-expired-reset -->
                 <div class="page" id="page-password-expired-reset">
                     <div class="add-member-container">
@@ -2049,7 +2153,7 @@
                                 <label>User ID</label>
                                 <input type="text" id="expired-reset-username" class="input-field" readonly autocomplete="off">
                             </div>
-                            <div class="form-group full-width">
+                            <div class="form-group full-width" id="expired-reset-old-password-wrap">
                                 <label>Current Password</label>
                                 <input type="password" id="expired-reset-old-password" class="input-field"
                                     placeholder="Enter current password"

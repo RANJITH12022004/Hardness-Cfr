@@ -694,21 +694,22 @@ body {
 }
 
 .test-card {
-    border-radius: var(--radius-xl);
-    padding: var(--spacing-lg);
+    border-radius: 22px;
+    padding: 32px;
     text-align: center;
-    transition: all 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
-    border: none;
-    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.2);
+    transition: transform var(--transition-smooth), box-shadow var(--transition-smooth);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
     position: relative;
     overflow: hidden;
-    height: 100%;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
     color: white;
-    /* Default text to white for vibrant cards */
+    flex: 1 1 240px;
+    max-width: 280px;
+    min-width: 200px;
 }
 
 /* Quick Test - Blue */
@@ -1426,6 +1427,16 @@ select.input-field {
     background: #0f766e;
 }
 
+.reports-filter-unapproved {
+    background: #b45309;
+    border-color: #b45309;
+}
+
+.reports-filter-unapproved:hover {
+    background: #92400e;
+    border-color: #92400e;
+}
+
 .reports-filter-export {
     background: #ea580c;
     border-color: #c2410c;
@@ -2016,22 +2027,22 @@ select.input-field {
 }
 
 .settings-card {
-    background: linear-gradient(135deg, #3b82f6, #2563eb);
-    border: none;
-    border-radius: var(--radius-lg);
-    padding: 24px 20px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 18px;
+    padding: 24px 16px;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
     gap: 12px;
     cursor: pointer;
-    transition: all 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
-    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
-    min-height: 140px;
-    max-height: 160px;
+    transition: transform var(--transition-smooth), box-shadow var(--transition-smooth);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+    min-height: 148px;
     position: relative;
     overflow: hidden;
+    color: white;
+    box-sizing: border-box;
 }
 
 .settings-card::before {
@@ -5515,12 +5526,12 @@ select.input-field {
 }
 
 .test-card {
-    border-radius: var(--radius-xl);
+    border-radius: 22px;
     padding: 32px;
     text-align: center;
     transition: transform var(--transition-smooth), box-shadow var(--transition-smooth);
     border: 1px solid rgba(255, 255, 255, 0.12);
-    box-shadow: var(--shadow-md);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
     position: relative;
     overflow: hidden;
     display: flex;
@@ -6195,20 +6206,21 @@ select.input-field {
 
 .settings-card {
     border: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: var(--radius-lg);
-    padding: var(--spacing-xl) var(--spacing-lg);
+    border-radius: 18px;
+    padding: 24px 16px;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: var(--spacing-md);
+    gap: 12px;
     cursor: pointer;
     transition: transform var(--transition-smooth), box-shadow var(--transition-smooth);
-    box-shadow: var(--shadow-md);
-    min-height: 120px;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+    min-height: 148px;
     position: relative;
     overflow: hidden;
     color: white;
+    box-sizing: border-box;
 }
 
 .settings-card::before {
@@ -6303,6 +6315,22 @@ select.input-field {
     background: linear-gradient(135deg, #9ca3af, #4b5563);
 }
 
+.settings-user-groups {
+    background: linear-gradient(135deg, #6366f1, #4f46e5) !important;
+    color: #fff !important;
+}
+.settings-user-groups:hover {
+    background: linear-gradient(135deg, #818cf8, #6366f1) !important;
+}
+.settings-user-groups .settings-icon,
+.settings-user-groups .settings-icon svg,
+.settings-user-groups h3 {
+    color: #fff !important;
+}
+.permission-card.is-locked {
+    cursor: default;
+}
+
 .settings-card p {
     color: rgba(255, 255, 255, 0.9);
     font-size: 13px;
@@ -6376,6 +6404,7 @@ select.input-field {
     width: 100%;
     max-width: none;
     min-height: 220px;
+    height: auto;
     padding: 28px 26px;
     gap: 14px;
 }
@@ -7307,6 +7336,16 @@ select.input-field {
 
 .reports-filter-calibration:hover {
     background: #0f766e;
+}
+
+.reports-filter-unapproved {
+    background: #b45309;
+    border-color: #b45309;
+}
+
+.reports-filter-unapproved:hover {
+    background: #92400e;
+    border-color: #92400e;
 }
 
 .reports-filter-audit {
