@@ -168,113 +168,57 @@ def check_tolerance(value: float, nominal: float, tolerance_config: Dict[str, An
     }
 
 
-def _resolve_t1_t2_bands(
-    nominal: float, tolerance_config: Dict[str, Any]
-) -> Dict[str, Any]:
-    """
-    Match script.js resolveT1T2Bands: absolute limits when upperT1 or upperT2 > nominal,
-    else legacy deviations from nominal (with optional percentage plausibility).
-    Returns dict with lower_t1_limit, upper_t1_limit, lower_outer, upper_outer, has_t2.
-    """
-    upper_t1 = float(tolerance_config.get("upperT1", 0) or 0)
-    upper_t2 = float(tolerance_config.get("upperT2", 0) or 0)
-    lower_t1 = float(tolerance_config.get("lowerT1", 0) or 0)
-    lower_t2 = float(tolerance_config.get("lowerT2", 0) or 0)
-    plausibility = (tolerance_config.get("plausibility", "absolute") or "absolute").lower()
-
-    raw_l2 = lower_t2
-    raw_u2 = upper_t2
-    u1, u2, l1, l2 = upper_t1, upper_t2, lower_t1, lower_t2
-    absolute_spec = (u1 > nominal) or (u2 > nominal)
-
-    if not absolute_spec and plausibility == "percentage" and nominal != 0:
-        factor = abs(nominal) / 100.0
-        u1 *= factor
-        u2 *= factor
-        l1 *= factor
-        l2 *= factor
-
-    if not absolute_spec:
-        u1, u2, l1, l2 = abs(u1), abs(u2), abs(l1), abs(l2)
-
-    has_t2 = (raw_u2 != 0) or (raw_l2 != 0)
-
-    if absolute_spec:
-        lower_t1_limit = l1
-        upper_t1_limit = u1
-        lower_outer = l2 if raw_l2 != 0 else lower_t1_limit
-        upper_outer = u2 if raw_u2 != 0 else upper_t1_limit
-    else:
-        lower_t1_limit = nominal - l1
-        upper_t1_limit = nominal + u1
-        lower_outer = nominal - (l2 if raw_l2 != 0 else l1)
-        upper_outer = nominal + (u2 if raw_u2 != 0 else u1)
-
-    return {
-        "lower_t1_limit": lower_t1_limit,
-        "upper_t1_limit": upper_t1_limit,
-        "lower_outer": lower_outer,
-        "upper_outer": upper_outer,
-        "has_t2": has_t2,
-    }
+def _parse_optional_limit(raw):
+    """Empty / missing limit → None (ignored in Pass/Fail)."""
+    if raw is None:
+        return None
+    if isinstance(raw, str) and raw.strip() == "":
+        return None
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        return None
 
 
 def check_tolerance_t1_t2(value: float, nominal: float, tolerance_config: Dict[str, Any]) -> Dict[str, Any]:
     """
-    Three-tier tolerance check using T1/T2 bands.
-    
-    Args:
-        value: Actual measured value
-        nominal: Nominal/target value
-        tolerance_config: Dict with upperT1, upperT2, lowerT1, lowerT2 (absolute or percentage per plausibility)
-    
+    Binary Pass/Fail using Not less than / Not more than absolute limits.
+    Empty sides are ignored. User may set only NLT, only NMT, or both.
+
     Returns:
-        Dict with: status ("PASS" | "T2_DEVIATION" | "FAIL"), deviation, message
+        Dict with: status ("PASS" | "FAIL"), deviation, message
     """
-    upper_t1 = float(tolerance_config.get("upperT1", 0) or 0)
-    upper_t2 = float(tolerance_config.get("upperT2", 0) or 0)
-    lower_t1 = float(tolerance_config.get("lowerT1", 0) or 0)
-    lower_t2 = float(tolerance_config.get("lowerT2", 0) or 0)
-    plausibility = (tolerance_config.get("plausibility", "absolute") or "absolute").lower()
+    nlt = _parse_optional_limit(tolerance_config.get("notLessThan"))
+    nmt = _parse_optional_limit(tolerance_config.get("notMoreThan"))
+    try:
+        nom = float(nominal)
+    except (TypeError, ValueError):
+        nom = 0.0
+    deviation = round(abs(float(value) - nom), 2)
 
-    # If no T1/T2 values, fall back to single-tolerance behavior
-    if upper_t1 == 0 and upper_t2 == 0 and lower_t1 == 0 and lower_t2 == 0:
-        tol = tolerance_config.get("value", 0)
-        tol_type = tolerance_config.get("type", "absolute")
-        if plausibility == "percentage":
-            dev_pct = abs(value - nominal) / abs(nominal) * 100 if nominal != 0 else 0
-            within = dev_pct <= (tol or 10)
-        else:
-            within = abs(value - nominal) <= (tol or 0)
-        status = "PASS" if within else "FAIL"
-        deviation = abs(value - nominal)
+    if nlt is None and nmt is None:
         return {
-            "status": status,
-            "deviation": round(deviation, 2),
-            "message": "Within tolerance" if status == "PASS" else "Out of tolerance"
+            "status": "FAIL",
+            "deviation": deviation,
+            "message": "No Not less than / Not more than limits set",
         }
-
-    bands = _resolve_t1_t2_bands(nominal, tolerance_config)
-    lower_t1_limit = bands["lower_t1_limit"]
-    upper_t1_limit = bands["upper_t1_limit"]
-    lower_outer = bands["lower_outer"]
-    upper_outer = bands["upper_outer"]
-    has_t2 = bands["has_t2"]
-
-    deviation = round(abs(value - nominal), 2)
-
-    if not has_t2:
-        if lower_t1_limit <= value <= upper_t1_limit:
-            return {"status": "PASS", "deviation": deviation, "message": "Within T1 tolerance"}
-        return {"status": "FAIL", "deviation": deviation, "message": "Out of tolerance (beyond T1)"}
-
-    if lower_t1_limit <= value <= upper_t1_limit:
-        return {"status": "PASS", "deviation": deviation, "message": "Within T1 tolerance"}
-
-    if (lower_outer <= value < lower_t1_limit) or (upper_t1_limit < value <= upper_outer):
-        return {"status": "T2_DEVIATION", "deviation": deviation, "message": "T2 deviation - within T2 band"}
-
-    return {"status": "FAIL", "deviation": deviation, "message": "Out of tolerance (beyond T2)"}
+    if nlt is not None and float(value) < nlt:
+        return {
+            "status": "FAIL",
+            "deviation": deviation,
+            "message": "Below Not less than limit",
+        }
+    if nmt is not None and float(value) > nmt:
+        return {
+            "status": "FAIL",
+            "deviation": deviation,
+            "message": "Above Not more than limit",
+        }
+    return {
+        "status": "PASS",
+        "deviation": deviation,
+        "message": "Within Not less than / Not more than limits",
+    }
 
 
 # =================== RECIPE VALIDATION ==========================
@@ -493,24 +437,21 @@ def calculate_test_results(test_data: Dict[str, Any], recipe: Dict[str, Any]) ->
             # Default tolerance: 10% if not specified
             tolerance_config = {"type": "percentage", "value": 10.0}
         
-        # Check each measurement - use T1/T2 if available, else legacy tolerance
+        # Check each measurement with NLT/NMT when present, else legacy single tolerance
         passed = []
         failed = []
-        t2_deviations = []
-        has_t1_t2 = any(
-            tolerance_config.get(k) is not None
-            for k in ("upperT1", "upperT2", "lowerT1", "lowerT2")
+        has_nmt_nlt = any(
+            tolerance_config.get(k) not in (None, "")
+            for k in ("notLessThan", "notMoreThan")
         )
         for measurement in measurements:
             m = float(measurement)
-            if has_t1_t2:
+            if has_nmt_nlt:
                 tc = dict(tolerance_config)
                 tc.setdefault("nominal", nominal)
                 result = check_tolerance_t1_t2(m, nominal, tc)
                 if result["status"] == "PASS":
                     passed.append(measurement)
-                elif result["status"] == "T2_DEVIATION":
-                    t2_deviations.append(measurement)
                 else:
                     failed.append(measurement)
             else:
@@ -519,19 +460,11 @@ def calculate_test_results(test_data: Dict[str, Any], recipe: Dict[str, Any]) ->
                     passed.append(measurement)
                 else:
                     failed.append(measurement)
-        
-        # Overall parameter status: FAIL if any beyond T2, else T2_DEVIATION if any in T2, else PASS
-        if len(failed) > 0:
-            param_status = "FAIL"
-        elif len(t2_deviations) > 0:
-            param_status = "T2_DEVIATION"
-        else:
-            param_status = "PASS"
+
+        param_status = "FAIL" if len(failed) > 0 else "PASS"
         if param_status == "FAIL":
             results["overall_status"] = "FAIL"
-        elif param_status == "T2_DEVIATION" and results["overall_status"] == "PASS":
-            results["overall_status"] = "T2_DEVIATION"
-        
+
         results["parameters"][param_name] = {
             "nominal": nominal,
             "measurements": measurements,
@@ -539,7 +472,7 @@ def calculate_test_results(test_data: Dict[str, Any], recipe: Dict[str, Any]) ->
             "tolerance_config": tolerance_config,
             "passed": len(passed),
             "failed": len(failed),
-            "t2_deviations": len(t2_deviations) if has_t1_t2 else 0,
+            "t2_deviations": 0,
             "status": param_status
         }
     

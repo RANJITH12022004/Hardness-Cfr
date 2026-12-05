@@ -1,3 +1,27 @@
+
+function onFactoryInstallationDateDisplayInput() {
+    var disp = document.getElementById('factory-installation-date-display');
+    var iso = document.getElementById('factory-installation-date');
+    if (!disp || !iso) return;
+    var raw = String(disp.value || '').trim();
+    var m = raw.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+    if (!m) return;
+    var dd = String(m[1]).padStart(2, '0');
+    var mm = String(m[2]).padStart(2, '0');
+    var yyyy = m[3];
+    iso.value = yyyy + '-' + mm + '-' + dd;
+}
+
+function syncFactoryInstallationDateDisplayFromIso() {
+    var disp = document.getElementById('factory-installation-date-display');
+    var iso = document.getElementById('factory-installation-date');
+    if (!disp || !iso) return;
+    var v = String(iso.value || '').trim();
+    var m = v.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return;
+    disp.value = m[3] + '/' + m[2] + '/' + m[1];
+}
+
     // Disable zoom shortcuts
 document.addEventListener('wheel', function (e) { if (e.ctrlKey) e.preventDefault(); }, { passive: false });
 document.addEventListener('keydown', function (e) {
@@ -214,6 +238,7 @@ function initHardwareStream() {
                                 name: (r.productName || 'Test') + ' - ' + (r.batchNumber || r.batch || 'N/A'),
                                 productName: r.productName,
                                 batchNumber: r.batchNumber || r.batch,
+            analysisReportNo: r.analysisReportNo || null,
                                 shape: r.shape,
                                 parameters: r.parameters,
                                 parameterSamples: r.parameterSamples || {},
@@ -498,9 +523,9 @@ function goToPage(pageName) {
         'shape-selection': 'Test Setup',
         'quick-test': 'New Recipe',
         'manage-recipes': 'Manage Recipes',
-        'manage-user-groups': 'Profile Powers',
-        'disabled-user-groups': 'Disabled Profile Powers',
-        'edit-user-group': 'Profile Power',
+        'manage-user-groups': 'Manage Profile Powers',
+    'disabled-user-groups': 'Disabled Profile Powers',
+        'edit-user-group': 'User Group',
         'param-tolerance': 'Tolerance',
         'datetime': 'Date and Time',
         'user-profile': 'User Profile',
@@ -584,11 +609,46 @@ function goToPage(pageName) {
         }, 50);
     }
 
-    // Auto-load reports when navigating to reports page
+    // Always show the logged-in member on Profile (never leave HTML default "Factory").
+    if (pageName === 'user-profile') {
+        setTimeout(function () {
+            var u = (typeof window.currentUser !== 'undefined' && window.currentUser)
+                ? window.currentUser
+                : ((typeof currentUser !== 'undefined' && currentUser) ? currentUser : null);
+            if (typeof updateProfileFromCurrentUser === 'function') updateProfileFromCurrentUser(u);
+            // Refresh from server session so Profile matches the active login after reboot/resume.
+            var base = (typeof API_BASE !== 'undefined' ? API_BASE : '');
+            var req = (typeof apiRequest === 'function')
+                ? apiRequest(base + '/api/data/auth/current-user')
+                : fetch(base + '/api/data/auth/current-user').then(function (r) { return r.ok ? r.json() : null; });
+            Promise.resolve(req).then(function (data) {
+                var serverUser = data && (data.user || data);
+                if (serverUser && (serverUser.username || serverUser.name)) {
+                    window.currentUser = serverUser;
+                    try { if (typeof currentUser !== 'undefined') currentUser = serverUser; } catch (eCu) {}
+                    try { localStorage.setItem('currentUser', JSON.stringify(serverUser)); } catch (eLs) {}
+                    if (typeof updateProfileFromCurrentUser === 'function') updateProfileFromCurrentUser(serverUser);
+                }
+            }).catch(function () { /* keep local session user */ });
+        }, 0);
+    }
+
+    // Auto-load reports/audit when navigating to reports page
     if (pageName === 'reports') {
         setTimeout(() => {
+            if (typeof refreshReportsActionButtons === 'function') refreshReportsActionButtons();
+            else if (typeof initAuditReportsVisibility === 'function') initAuditReportsVisibility();
             if (typeof loadReports === 'function') {
-                loadReports(null);
+                var canReports = typeof userCanViewReports === 'function' && userCanViewReports();
+                var canAudit = typeof canViewAuditLog === 'function' && canViewAuditLog();
+                // Audit-only: open Audit Trails. Reports-capable: keep current/default list.
+                if (!canReports && canAudit) {
+                    loadReports('audit', { logView: true });
+                } else if (typeof currentReportFilter !== 'undefined' && currentReportFilter === 'audit' && canAudit) {
+                    loadReports('audit');
+                } else {
+                    loadReports(canReports ? (currentReportFilter && currentReportFilter !== 'audit' ? currentReportFilter : null) : null);
+                }
             }
         }, 50);
     }
@@ -635,8 +695,8 @@ function goToPage(pageName) {
     }
     if (pageName === 'reports') {
         setTimeout(function () {
-            if (typeof initAuditReportsVisibility === 'function') initAuditReportsVisibility();
             if (typeof refreshReportsActionButtons === 'function') refreshReportsActionButtons();
+            else if (typeof initAuditReportsVisibility === 'function') initAuditReportsVisibility();
         }, 0);
     }
 
@@ -721,7 +781,7 @@ function goBack() {
         editingMemberId = null;
         if (typeof window !== 'undefined') window.editingMemberId = null;
         goToPage((typeof canEditMembers === 'function' && canEditMembers()) ? 'manage-members' : 'user-profile');
-    } else if (pageId === 'page-manage-user-groups' || pageId === 'page-disabled-user-groups' || pageId === 'page-edit-user-group') {
+    } else if (pageId === 'page-manage-user-groups' || pageId === 'page-edit-user-group') {
         if (pageId === 'page-edit-user-group') goToPage('manage-user-groups');
         else goToPage('settings');
     } else {
@@ -937,6 +997,74 @@ async function login() {
 }
 window.login = login;
 
+function updateProfileFromCurrentUser(user) {
+    if (!user) return;
+    var name = user.name || user.username || '';
+    var role = user.role || '';
+    var username = user.username || '';
+    var nameEl = document.getElementById('profile-name-display');
+    if (nameEl) nameEl.textContent = name || '---';
+    var userIdEl = document.getElementById('profile-username-display');
+    if (userIdEl) userIdEl.textContent = username || '---';
+    var roleEl = document.getElementById('profile-role-display');
+    if (roleEl) {
+        roleEl.textContent = (typeof displayRoleLabel === 'function')
+            ? displayRoleLabel(role)
+            : (role || '---');
+    }
+    // Legacy form fields (if present in older markup)
+    var fullNameInput = document.getElementById('profile-fullname');
+    if (fullNameInput) fullNameInput.value = name || '';
+    var userIdInput = document.getElementById('profile-userid');
+    if (userIdInput) userIdInput.value = username || '';
+    var changeBtn = document.getElementById('btn-profile-change-password');
+    if (changeBtn) {
+        var memberId = user.id;
+        var roleLc = String(role || '').toLowerCase();
+        var uname = String(username || '').trim().toUpperCase();
+        var isFactory = (memberId === 0 || memberId === undefined || memberId === null)
+            || roleLc === 'factory'
+            || (typeof isFactoryLikeRole === 'function' && isFactoryLikeRole(roleLc, user));
+        changeBtn.style.display = isFactory ? 'none' : '';
+        changeBtn.disabled = !!isFactory;
+    }
+}
+function openProfilePasswordChange() {
+    var user = (typeof window.currentUser !== 'undefined' && window.currentUser)
+        ? window.currentUser
+        : ((typeof currentUser !== 'undefined' && currentUser) ? currentUser : null);
+    if (!user) {
+        if (typeof showAppModal === 'function') showAppModal('No user logged in.', 'User Profile');
+        else if (typeof showModalCompat === 'function') showModalCompat('No user logged in.', 'User Profile');
+        return;
+    }
+    var memberId = user.id;
+    var role = String(user.role || '').toLowerCase();
+    var isFactory = (memberId === 0 || memberId === undefined || memberId === null)
+        || role === 'factory'
+        || (typeof isFactoryLikeRole === 'function' && isFactoryLikeRole(role, user));
+    if (isFactory) {
+        var msg = 'Factory password cannot be changed from Profile.';
+        if (typeof showAppModal === 'function') showAppModal(msg, 'User Profile');
+        else if (typeof showModalCompat === 'function') showModalCompat(msg, 'User Profile');
+        return;
+    }
+    if (typeof showProfilePasswordChangeScreen === 'function') {
+        showProfilePasswordChangeScreen(user.username || user.name || '');
+        return;
+    }
+    if (typeof openProfilePasswordReset === 'function' && openProfilePasswordReset !== openProfilePasswordChange) {
+        openProfilePasswordReset();
+        return;
+    }
+    if (typeof openProfilePasswordResetPage === 'function' && openProfilePasswordResetPage !== openProfilePasswordChange) {
+        openProfilePasswordResetPage();
+        return;
+    }
+}
+
+
+
 function setLoggedInUser(loggedInUser, uidEl, pwdEl) {
     currentUser = loggedInUser;
     window.currentUser = loggedInUser;
@@ -949,6 +1077,9 @@ function setLoggedInUser(loggedInUser, uidEl, pwdEl) {
     if (uidEl) uidEl.value = '';
     if (pwdEl) pwdEl.value = '';
     showAppContainer();
+    if (typeof updateProfileFromCurrentUser === 'function') {
+        updateProfileFromCurrentUser(loggedInUser);
+    }
     if (typeof updateUIForUser === 'function') {
         updateUIForUser();
     }
@@ -1319,12 +1450,16 @@ function onSampleSizeInputChanged() {
 function refreshQuickTestForm() {
     const productEl = document.getElementById('recipe-product-name');
     const batchEl = document.getElementById('recipe-batch-number');
+    const batchSizeEl = document.getElementById('recipe-batch-size');
+    const arEl = document.getElementById('recipe-analysis-report-no');
     const sampleEl = document.getElementById('sample-size');
     const unitSel = document.getElementById('unit-selector');
     const customUnit = document.getElementById('custom-unit-input');
 
     if (productEl) productEl.value = '';
     if (batchEl) batchEl.value = '';
+    if (batchSizeEl) batchSizeEl.value = '';
+    if (arEl) arEl.value = '';
     if (sampleEl) sampleEl.value = '';
     if (unitSel) unitSel.value = 'Newton (N)';
     const distanceUnitSel = document.getElementById('distance-unit-selector');
@@ -1537,12 +1672,30 @@ function updateDelayValue(value) {
     }
 }
 
+function resolveAnalysisReportNo(recipe, td) {
+    var fromTd = td && td.analysisReportNo != null ? String(td.analysisReportNo).trim() : '';
+    if (fromTd) return fromTd;
+    var fromRecipe = recipe && recipe.analysisReportNo != null ? String(recipe.analysisReportNo).trim() : '';
+    if (fromRecipe) return fromRecipe;
+    var list = (td && Array.isArray(td.arNumbers) && td.arNumbers.length)
+        ? td.arNumbers
+        : (recipe && Array.isArray(recipe.arNumbers) ? recipe.arNumbers : []);
+    if (list && list.length) {
+        var first = String(list[0] || '').trim();
+        if (first) return first;
+    }
+    return '';
+}
+
 function getRecipeFromForm() {
     if (typeof enforceQuickTestSampleSelectionRules === 'function') {
         enforceQuickTestSampleSelectionRules();
     }
     const productName = document.getElementById('recipe-product-name')?.value || '';
     const batchNumber = document.getElementById('recipe-batch-number')?.value || '';
+    const batchSizeRaw = document.getElementById('recipe-batch-size')?.value;
+    const batchSize = (batchSizeRaw != null && String(batchSizeRaw).trim() !== '' && !isNaN(parseInt(batchSizeRaw, 10))) ? parseInt(batchSizeRaw, 10) : null;
+    const analysisReportNo = (document.getElementById('recipe-analysis-report-no')?.value || '').trim();
     const sampleSize = document.getElementById('sample-size')?.value || '';
     const parameters = {};
     const parameterSamples = {};
@@ -1612,6 +1765,8 @@ function getRecipeFromForm() {
         id: Date.now(),
         productName: productName,
         batchNumber: batchNumber,
+        batchSize: batchSize,
+        analysisReportNo: analysisReportNo || '',
         sampleSize: (() => { const n = parseInt(sampleSize, 10); return isNaN(n) ? 1 : Math.min(Math.max(n, 1), 100); })(),
         parameters: parameters,
         parameterSamples: parameterSamples,
@@ -2038,9 +2193,13 @@ async function apiRequest(endpoint, options = {}) {
 const REPORTS_STORAGE_KEY = 'hardnessReports';
 let currentReportFilter = 'all';
 
-async function getReports() {
+async function getReports(filterType) {
     try {
-        const result = await apiRequest('/api/data/reports');
+        var filter = (filterType === 'test' || filterType === 'validation' || filterType === 'calibration' || filterType === 'unapproved')
+            ? filterType
+            : 'all';
+        var base = (typeof API_BASE !== 'undefined' && API_BASE) ? API_BASE : '';
+        const result = await apiRequest(base + '/api/data/reports?filter=' + encodeURIComponent(filter));
         return result.reports || [];
     } catch (e) {
         console.error('Failed to fetch reports:', e);
@@ -2073,34 +2232,369 @@ async function saveReport(reportData) {
     }
 }
 
-async function loadReports(filterType) {
+var _auditLoadMessageTimers = [];
+
+function showAuditTrailsLoadingOverlay() {
+    if (typeof hideAuditTrailsLoadingOverlay === 'function') hideAuditTrailsLoadingOverlay();
+    if (typeof showLoadingOverlay === 'function') {
+        showLoadingOverlay('Audit Trails', 'Fetching audit trails...', { cancellable: false });
+    }
+    _auditLoadMessageTimers.push(setTimeout(function () {
+        if (typeof setLoadingMessage === 'function') setLoadingMessage('Processing audit trails...', 'Please wait.');
+    }, 450));
+    _auditLoadMessageTimers.push(setTimeout(function () {
+        if (typeof setLoadingMessage === 'function') setLoadingMessage('Loading audit trails...', 'Please wait.');
+    }, 950));
+}
+
+function hideAuditTrailsLoadingOverlay() {
+    _auditLoadMessageTimers.forEach(function (id) { clearTimeout(id); });
+    _auditLoadMessageTimers = [];
+    if (typeof hideLoadingOverlay === 'function') hideLoadingOverlay();
+}
+
+function _populateAuditFilterDropdowns(userEl, actionEl, fullList) {
+    var users = [];
+    var actions = [];
+    (fullList || []).forEach(function (e) {
+        var u = e.user || '--';
+        if (users.indexOf(u) === -1) users.push(u);
+        var a = e.action || '';
+        if (a && actions.indexOf(a) === -1) actions.push(a);
+    });
+    users.sort();
+    actions.sort();
+    if (userEl) {
+        userEl.innerHTML = '<option value="">All</option>';
+        users.forEach(function (u) { userEl.appendChild(new Option(u, u)); });
+    }
+    if (actionEl) {
+        actionEl.innerHTML = '<option value="">All</option>';
+        actions.forEach(function (a) { actionEl.appendChild(new Option(a, a)); });
+    }
+}
+
+function _renderAuditLogRows(tbody, list) {
+    if (!tbody) return;
+    tbody.innerHTML = '';
+    if (!list || !list.length) {
+        var emptyRow = document.createElement('tr');
+        emptyRow.innerHTML = '<td colspan="5" style="text-align:center;padding:24px;color:#9ca3af;">No audit entries match the filters.</td>';
+        tbody.appendChild(emptyRow);
+        return;
+    }
+    list.forEach(function (entry) {
+        var row = document.createElement('tr');
+        var roleLabel = (typeof displayRoleLabel === 'function')
+            ? displayRoleLabel(entry.role || '--')
+            : (entry.role || '--');
+        row.innerHTML =
+            '<td>' + (entry.dateTime || '') + '</td>' +
+            '<td>' + (entry.user || '--') + '</td>' +
+            '<td>' + roleLabel + '</td>' +
+            '<td>' + (entry.action || '') + '</td>' +
+            '<td>' + (entry.details || '') + '</td>';
+        tbody.appendChild(row);
+    });
+}
+
+function isFactorySessionUser(userObj) {
+    var u = userObj || window.currentUser;
+    if (!u) return false;
+    var role = (u.role != null ? String(u.role) : '').toLowerCase();
+    if (typeof isFactoryLikeRole === 'function') return isFactoryLikeRole(role, u);
+    return role === 'factory';
+}
+
+function userCanViewReports(userObj) {
+    var u = userObj || window.currentUser;
+    if (!u) return false;
+    if (isFactorySessionUser(u)) return true;
+    return typeof canAccess === 'function' && canAccess(u, 'reports-view');
+}
+
+/** Print A4 / thermal: factory always; others need View and print reports (reports-view). */
+function userCanPrintReports(userObj) {
+    var u = userObj || window.currentUser;
+    if (!u) return false;
+    if (isFactorySessionUser(u)) return true;
+    return userCanViewReports(u);
+}
+
+function userCanOpenReportPreview(userObj) {
+    var u = userObj || window.currentUser;
+    if (!u) return false;
+    if (isFactorySessionUser(u)) return true;
+    if (typeof canAccess !== 'function') return false;
+    return canAccess(u, 'reports-view')
+        || canAccess(u, 'recipe-test')
+        || canAccess(u, 'validation-test')
+        || canAccess(u, 'test-report-approve')
+        || canAccess(u, 'validation-report-approve')
+        || canAccess(u, 'calibration-report-approve');
+}
+
+function denyPermission(actionLabel) {
+    if (typeof showAppModal === 'function') {
+        showAppModal(
+            'You do not have permission to ' + (actionLabel || 'perform this action') + '.',
+            'Permission'
+        );
+    } else {
+        kioskAlert('You do not have permission to ' + (actionLabel || 'perform this action') + '.');
+    }
+}
+
+/**
+ * Dual-control USB export (leaktest/friability parity).
+ * Factory bypasses; otherwise a verifier with export-approve must sign.
+ * Missing this helper caused: empty token → "Export cancelled — approval is required"
+ * and Audit Trails card to throw (ReferenceError) when exporting.
+ */
+function _ensureExportApprovalToken() {
+    var role = typeof getCurrentRole === 'function' ? String(getCurrentRole() || '').toLowerCase() : '';
+    if (role === 'factory') return Promise.resolve('');
+    var openModal = (typeof openApprovalVerifyModal === 'function')
+        ? openApprovalVerifyModal
+        : (typeof openAdminApprovalVerifyModal === 'function' ? openAdminApprovalVerifyModal : null);
+    if (!openModal) {
+        return Promise.reject(new Error('Export approval UI is missing.'));
+    }
+    return openModal({
+        purpose: 'export',
+        titleText: 'Export approval',
+        subtitleText: 'Enter credentials of a different user with export approval permission. You cannot approve your own export.',
+        usernameLabelText: 'Verifier username',
+        usernamePlaceholder: 'Username',
+        emptyCredentialsMessage: 'Enter verifier username and password.'
+    }).then(function (result) {
+        // openApprovalVerifyModal resolves a token string; admin modal may resolve {token}.
+        if (result == null) return '';
+        if (typeof result === 'string') return result;
+        if (typeof result === 'object' && result.token) return String(result.token);
+        return '';
+    });
+}
+
+/** Initiator permission only (leaktest/friability): export-usb. export-approve is for the verifier. */
+function userCanExportToUsb(userObj) {
+    var u = userObj || window.currentUser;
+    if (!u) return false;
+    if (isFactorySessionUser(u)) return true;
+    if (typeof userHasInternalKey === 'function' && userHasInternalKey(u, 'export-usb')) return true;
+    return typeof canAccess === 'function' && canAccess(u, 'export-usb');
+}
+
+function _friendlyExportError(err) {
+    var raw = '';
+    if (err && err.message) raw = String(err.message);
+    else if (typeof err === 'string') raw = err;
+    else if (err != null) raw = String(err);
+    var t = raw.toLowerCase();
+    if (t.indexOf('no external pendrive') !== -1 || t.indexOf('not detected') !== -1)
+        return 'No external pendrive detected. Please connect a USB pendrive and try again.';
+    if (t.indexOf('multiple pendrives') !== -1)
+        return 'Multiple pendrives detected. Please disconnect extras and try again.';
+    if (t.indexOf('could not access') !== -1 || t.indexOf('not authorized') !== -1 || t.indexOf('mount') !== -1)
+        return 'Could not access the pendrive. Reconnect it and try again.';
+    if (t.indexOf('disk full') !== -1 || t.indexOf('no space') !== -1)
+        return 'Pendrive is full. Free space or use a different pendrive.';
+    if (t.indexOf('own export') !== -1 || t.indexOf('cannot approve your own export') !== -1)
+        return 'You cannot approve your own export. Another user with export approval permission must verify.';
+    if (t.indexOf('must be approved') !== -1 || t.indexOf('before print or export') !== -1)
+        return 'This report must be approved before export.';
+    if (t.indexOf('forbidden') !== -1 || t.indexOf('not permitted') !== -1)
+        return 'You do not have permission to export to USB. Export requires the Export reports and audit (USB) permission; a different user with Export approval must verify.';
+    return 'Failed to export. Please format the pendrive (FAT32 or exFAT) and try again.';
+}
+
+/** Hide sidebar / home tiles the current user cannot access (RBAC). */
+function refreshShellAccessVisibility() {
+    var u = window.currentUser;
+    document.querySelectorAll('.nav-item[data-page]').forEach(function (btn) {
+        var page = btn.getAttribute('data-page');
+        var feat = btn.getAttribute('data-rbac-nav');
+        if (!feat && typeof SCREEN_FEATURE_MAP !== 'undefined' && SCREEN_FEATURE_MAP[page]) {
+            feat = SCREEN_FEATURE_MAP[page];
+        }
+        if (!feat) feat = page;
+        var ok = true;
+        if (page === 'home') {
+            ok = true;
+        } else if (page === 'reports') {
+            ok = !!(u && typeof canAccess === 'function' && (
+                canAccess(u, 'reports-view') || canAccess(u, 'audit-view')
+            ));
+        } else if (page === 'validate' && u && typeof canAccessValidationOrCalibration === 'function') {
+            ok = canAccessValidationOrCalibration(u);
+        } else if (u && typeof canAccess === 'function') {
+            ok = canAccess(u, feat);
+        } else if (!u) {
+            ok = false;
+        }
+        btn.style.display = ok ? '' : 'none';
+    });
+    document.querySelectorAll('.test-card[data-rbac-nav]').forEach(function (el) {
+        var feat = el.getAttribute('data-rbac-nav');
+        var ok = u && typeof canAccess === 'function' && feat ? canAccess(u, feat) : false;
+        el.style.display = ok ? '' : 'none';
+    });
+    if (typeof refreshReportsActionButtons === 'function') refreshReportsActionButtons();
+    if (typeof initAuditReportsVisibility === 'function') initAuditReportsVisibility();
+    if (typeof updateSettingsVisibility === 'function') updateSettingsVisibility();
+}
+
+function refreshReportsActionButtons() {
+    var u = window.currentUser;
+    var canReports = typeof userCanViewReports === 'function' && userCanViewReports(u);
+    var canAudit = typeof canViewAuditLog === 'function' && canViewAuditLog();
+    var canRecipes = !!(u && typeof canAccess === 'function' && (
+        canAccess(u, 'recipe-list') || canAccess(u, 'recipe-manage') || canAccess(u, 'recipe-test')
+    ));
+    var canExport = u && typeof userCanExportToUsb === 'function' && userCanExportToUsb(u);
+
+    var testBtn = document.querySelector('.reports-filter-test');
+    var valBtn = document.querySelector('.reports-filter-validation');
+    var calBtn = document.querySelector('.reports-filter-calibration');
+    var unapprBtn = document.querySelector('.reports-filter-unapproved');
+    if (testBtn) testBtn.style.display = canReports ? '' : 'none';
+    if (valBtn) valBtn.style.display = canReports ? '' : 'none';
+    if (calBtn) calBtn.style.display = canReports ? '' : 'none';
+    if (unapprBtn) unapprBtn.style.display = canReports ? '' : 'none';
+
+    var auditBtn = document.querySelector('.reports-filter-audit');
+    if (auditBtn) auditBtn.style.display = canAudit ? '' : 'none';
+
+    var expBtn = document.querySelector('.reports-filter-export');
+    if (expBtn) expBtn.style.display = canExport ? '' : 'none';
+
+    var recipeBtn = document.querySelector('.reports-filter-recipes');
+    if (recipeBtn) recipeBtn.style.display = canRecipes ? '' : 'none';
+
+    var audEx = document.querySelector('.audit-filter-export');
+    if (audEx) audEx.style.display = canExport && canAudit ? '' : 'none';
+
+    // Both export cards require export-usb (initiator). export-approve alone cannot start export.
+    var exportAuditCard = document.getElementById('export-audit-trails-card');
+    if (exportAuditCard) exportAuditCard.style.display = (canAudit && canExport) ? '' : 'none';
+
+    var exportReportsBtn = document.querySelector('#page-export button[onclick*="exportFromSelection(\'reports\')"]');
+    if (exportReportsBtn) exportReportsBtn.style.display = canReports && canExport ? '' : 'none';
+
+    if (typeof updateReportPreviewPrintExportButtons === 'function') {
+        updateReportPreviewPrintExportButtons(window._lastReportPreview || null);
+    }
+}
+
+async function loadReports(filterType, opts) {
+    opts = opts || {};
+    var canReports = typeof userCanViewReports === 'function' && userCanViewReports();
+    var canAudit = typeof canViewAuditLog === 'function' && canViewAuditLog();
+    // Audit-only users: always land on Audit Trails (do not show/block on empty reports list).
+    if (!canReports && canAudit && filterType !== 'audit') {
+        filterType = 'audit';
+        if (!opts.logView) opts = Object.assign({}, opts, { logView: true });
+    }
+
     if (filterType) {
         currentReportFilter = filterType;
     } else {
         currentReportFilter = 'all';
     }
 
-    const filter = (filterType === 'test' || filterType === 'validation' || filterType === 'calibration' || filterType === 'unapproved')
-        ? filterType
-        : 'all';
-    let reports = await getReports();
-
-    if (filter === 'unapproved') {
-        reports = reports.filter(function (r) {
-            return String(r.reportApprovalStatus || '').trim().toLowerCase() === 'pending';
-        });
-    } else if (filter !== 'all') {
-        reports = reports.filter(r => (r.type || 'test') === filter);
-    }
-
     const tbody = document.getElementById('reports-table-body');
     if (!tbody) return;
 
     var theadRow = document.getElementById('reports-thead-row');
+    var auditBar = document.getElementById('audit-filters-bar');
+    if (typeof refreshReportsActionButtons === 'function') refreshReportsActionButtons();
+    else if (typeof initAuditReportsVisibility === 'function') initAuditReportsVisibility();
+
+    // Audit Trails button must load audit entries — never fall through to report list.
+    if (filterType === 'audit') {
+        if (typeof canViewAuditLog === 'function' && !canViewAuditLog()) {
+            if (typeof showAppModal === 'function') {
+                showAppModal("You Don't Have Access to Audit Trail", 'Audit');
+            } else {
+                kioskAlert("You Don't Have Access to Audit Trail");
+            }
+            return;
+        }
+        if (auditBar) auditBar.style.display = '';
+        if (theadRow) {
+            theadRow.innerHTML = '<th>Date & Time</th><th>User</th><th>Role</th><th>Action</th><th>Details</th>';
+        }
+        tbody.innerHTML = '';
+
+        var userEl = document.getElementById('audit-filter-user');
+        var roleEl = document.getElementById('audit-filter-role');
+        var actionEl = document.getElementById('audit-filter-action');
+        var fromDate = document.getElementById('audit-filter-from-date');
+        var fromTime = document.getElementById('audit-filter-from-time');
+        var toDate = document.getElementById('audit-filter-to-date');
+        var toTime = document.getElementById('audit-filter-to-time');
+        var fromTs = '';
+        var toTs = '';
+        if (fromDate && fromDate.value) {
+            var parts = fromDate.value.split('-');
+            var h = fromTime && fromTime.value ? parseInt(fromTime.value.slice(0, 2), 10) : 0;
+            var m = fromTime && fromTime.value ? parseInt(fromTime.value.slice(3, 5), 10) : 0;
+            fromTs = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10), h, m, 0, 0).getTime();
+        }
+        if (toDate && toDate.value) {
+            var parts2 = toDate.value.split('-');
+            var h2 = toTime && toTime.value ? parseInt(toTime.value.slice(0, 2), 10) : 23;
+            var m2 = toTime && toTime.value ? parseInt(toTime.value.slice(3, 5), 10) : 59;
+            toTs = new Date(parseInt(parts2[0], 10), parseInt(parts2[1], 10) - 1, parseInt(parts2[2], 10), h2, m2, 59, 999).getTime();
+        }
+        var q = [];
+        if (opts.logView) q.push('log_view=1');
+        if (userEl && userEl.value) q.push('user=' + encodeURIComponent(userEl.value));
+        if (roleEl && roleEl.value) q.push('role=' + encodeURIComponent(roleEl.value));
+        if (actionEl && actionEl.value) q.push('action=' + encodeURIComponent(actionEl.value));
+        if (fromTs) q.push('from=' + fromTs);
+        if (toTs) q.push('to=' + toTs);
+        var base = (typeof API_BASE !== 'undefined' && API_BASE) ? API_BASE : '';
+        var auditUrl = base + '/api/data/audit-log' + (q.length ? '?' + q.join('&') : '');
+        showAuditTrailsLoadingOverlay();
+        try {
+            var data = await apiRequest(auditUrl);
+            var list = (data && data.entries) ? data.entries : [];
+            if (userEl && userEl.options.length <= 1) {
+                try {
+                    var full = await apiRequest(base + '/api/data/audit-log');
+                    var fullList = (full && full.entries) ? full.entries : [];
+                    _populateAuditFilterDropdowns(userEl, actionEl, fullList);
+                } catch (ePop) { /* keep current dropdowns */ }
+            }
+            _renderAuditLogRows(tbody, list);
+        } catch (eAud) {
+            tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:24px;color:#9ca3af;">Unable to load audit log.</td></tr>';
+        } finally {
+            hideAuditTrailsLoadingOverlay();
+        }
+        return;
+    }
+
+    if (!canReports) {
+        if (canAudit) {
+            return loadReports('audit', opts);
+        }
+        if (typeof denyPermission === 'function') denyPermission('view reports');
+        tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:24px;color:#9ca3af;">No access to reports.</td></tr>';
+        if (auditBar) auditBar.style.display = 'none';
+        return;
+    }
+
+    const filter = (filterType === 'test' || filterType === 'validation' || filterType === 'calibration' || filterType === 'unapproved')
+        ? filterType
+        : 'all';
+    // Server applies visibility: pending only for Unapproved; type tabs hide pending (leaktest parity).
+    let reports = await getReports(filter);
+
     if (theadRow) {
         theadRow.innerHTML = '<th>SL No</th><th>Report Name</th><th>Status</th><th>Creation Time</th><th>Action</th>';
     }
-    var auditBar = document.getElementById('audit-filters-bar');
     if (auditBar) auditBar.style.display = 'none';
 
     tbody.innerHTML = '';
@@ -2156,7 +2650,18 @@ function filterReports(type) {
         }
         return;
     }
-    loadReports(type);
+    if (type !== 'audit' && typeof userCanViewReports === 'function' && !userCanViewReports()) {
+        if (typeof canViewAuditLog === 'function' && canViewAuditLog()) {
+            loadReports('audit', { logView: true });
+            return;
+        }
+        if (typeof denyPermission === 'function') denyPermission('view reports');
+        return;
+    }
+    var wasAudit = currentReportFilter === 'audit';
+    var willAudit = type === 'audit';
+    // log_view=1 only when intentionally opening the Audit Trails tab.
+    loadReports(type, willAudit && !wasAudit ? { logView: true } : {});
 }
 
 function closeReportPreviewToReports() {
@@ -2202,6 +2707,231 @@ function _summariseExportResult(result) {
  * TapDensity-parity USB report export:
  * approval page → pendrive pick → NDJSON stream with verify token.
  */
+
+/** USB export verify/retention dialogs (LeakTest confirm contract). */
+function showUsbExportVerifyModal(opts) {
+    opts = opts || {};
+    return new Promise(function (resolve) {
+        var overlay = document.getElementById('app-modal-overlay');
+        var titleEl = document.getElementById('app-modal-title');
+        var msgEl = document.getElementById('app-modal-message');
+        var buttonsEl = document.getElementById('app-modal-buttons');
+        if (!overlay || !titleEl || !msgEl || !buttonsEl) {
+            resolve(window.confirm(opts.fallbackConfirm || 'Was the export successful?'));
+            return;
+        }
+        if (typeof appModalResolve !== 'undefined' && appModalResolve) {
+            try { appModalResolve(false); } catch (e) {}
+        }
+        appModalResolve = resolve;
+        titleEl.textContent = opts.title || 'Verify Export';
+        msgEl.textContent = opts.message || 'Verify the files on the USB pendrive.\n\nWas the export successful?';
+        buttonsEl.innerHTML = '';
+        var noBtn = document.createElement('button');
+        noBtn.type = 'button';
+        noBtn.className = 'btn-role-select btn-confirm-cancel';
+        noBtn.textContent = opts.noLabel || 'No — Export again';
+        noBtn.onclick = function () {
+            overlay.style.display = 'none';
+            if (appModalResolve) {
+                appModalResolve(false);
+                appModalResolve = null;
+            }
+        };
+        var yesBtn = document.createElement('button');
+        yesBtn.type = 'button';
+        yesBtn.className = 'btn-role-select btn-confirm-ok';
+        yesBtn.textContent = opts.yesLabel || 'Yes — Verified';
+        yesBtn.onclick = function () {
+            overlay.style.display = 'none';
+            if (appModalResolve) {
+                appModalResolve(true);
+                appModalResolve = null;
+            }
+        };
+        buttonsEl.appendChild(noBtn);
+        buttonsEl.appendChild(yesBtn);
+        overlay.style.display = 'flex';
+    });
+}
+
+function showUsbExportRetentionModal(opts) {
+    opts = opts || {};
+    return new Promise(function (resolve) {
+        var overlay = document.getElementById('app-modal-overlay');
+        var titleEl = document.getElementById('app-modal-title');
+        var msgEl = document.getElementById('app-modal-message');
+        var buttonsEl = document.getElementById('app-modal-buttons');
+        if (!overlay || !titleEl || !msgEl || !buttonsEl) {
+            window.alert(opts.message || 'Export verified.');
+            resolve(true);
+            return;
+        }
+        titleEl.textContent = opts.title || 'Export Verified';
+        msgEl.textContent = opts.message || 'Export verified successfully.';
+        buttonsEl.innerHTML = '';
+        var okBtn = document.createElement('button');
+        okBtn.type = 'button';
+        okBtn.className = 'btn-role-select btn-confirm-ok';
+        okBtn.textContent = 'OK';
+        okBtn.onclick = function () {
+            overlay.style.display = 'none';
+            resolve(true);
+        };
+        buttonsEl.appendChild(okBtn);
+        overlay.style.display = 'flex';
+    });
+}
+
+function showAuditExportVerifyModal() {
+    return showUsbExportVerifyModal({
+        title: 'Verify Audit Export',
+        message: 'Verify the PDF on the USB pendrive.\n\nWas the audit trail export successful?'
+    });
+}
+
+function showAuditExportRetentionModal(entriesScheduled) {
+    var n = parseInt(entriesScheduled, 10);
+    if (isNaN(n) || n < 0) n = 0;
+    return showUsbExportRetentionModal({
+        title: 'Audit Export Verified',
+        message:
+            'Export verified successfully.\n\n' +
+            'The ' + n + ' audit entries included in this export will be permanently removed from this device after 24 hours.\n\n' +
+            'Ensure your USB copy is complete and stored safely.'
+    });
+}
+
+function showReportExportVerifyModal() {
+    return showUsbExportVerifyModal({
+        title: 'Verify Report Export',
+        message: 'Verify the report PDF(s) on the USB pendrive.\n\nWas the report export successful?'
+    });
+}
+
+function showReportExportRetentionModal(reportsScheduled) {
+    var n = parseInt(reportsScheduled, 10);
+    if (isNaN(n) || n < 0) n = 0;
+    return showUsbExportRetentionModal({
+        title: 'Report Export Verified',
+        message:
+            'Export verified successfully.\n\n' +
+            'The ' + n + ' report(s) included in this export will be permanently removed from this device after 24 hours.\n\n' +
+            'Ensure your USB copy is complete and stored safely.'
+    });
+}
+
+function _clientAuditExportOutcome(action, detail, outcome) {
+    try {
+        if (typeof logAuditEvent === 'function') {
+            logAuditEvent(action, detail, {
+                eventType: 'compliance',
+                entityType: 'export',
+                outcome: outcome || 'failed'
+            });
+        }
+    } catch (e) { /* keep USB flow alive */ }
+}
+
+function _confirmReportExportAfterUsb(evt, titleText, retryReportIds) {
+    var exportId = evt && (evt.export_id || evt.batchId || evt.batch_id) ? (evt.export_id || evt.batchId || evt.batch_id) : '';
+    var retryIds = Array.isArray(retryReportIds) ? retryReportIds.slice() : (window._pendingExportRetryIds || null);
+    var allowAutoRetry = window._reportExportAutoRetryAllowed !== false;
+    var base = (typeof API_BASE !== 'undefined' && API_BASE) ? API_BASE : '';
+    showReportExportVerifyModal().then(function (verified) {
+        if (!verified) {
+            var failBody = { export_id: exportId, verified: false };
+            if (typeof showLoadingOverlay === 'function') {
+                showLoadingOverlay(titleText || 'Export Reports', 'Recording failed export...', { cancellable: false });
+            }
+            apiRequest(base + '/api/reports/export/confirm', {
+                method: 'POST',
+                body: failBody
+            }).then(function (failRes) {
+                if (!failRes || failRes.success !== true) {
+                    _clientAuditExportOutcome('Reports export failed', 'Operator reported USB unsuccessful', 'failed');
+                }
+                return failRes;
+            }).catch(function () {
+                _clientAuditExportOutcome('Reports export failed', 'Operator reported USB unsuccessful', 'failed');
+                return null;
+            }).then(function () {
+                if (typeof hideLoadingOverlay === 'function') hideLoadingOverlay();
+                if (allowAutoRetry && retryIds && retryIds.length) {
+                    window._reportExportAutoRetryAllowed = false;
+                    window._pendingExportRetryIds = null;
+                    if (typeof showAppModal === 'function') {
+                        showAppModal(
+                            'Export failed. Exporting again...',
+                            titleText || 'Export Reports',
+                            function () {
+                                if (typeof _exportReportsWithFlow === 'function') {
+                                    _exportReportsWithFlow(retryIds, {
+                                        title: titleText || 'Export Reports',
+                                        _isVerifyRetry: true
+                                    });
+                                }
+                            }
+                        );
+                    }
+                } else {
+                    window._reportExportAutoRetryAllowed = true;
+                    if (typeof showAppModal === 'function') {
+                        showAppModal(
+                            'Export failed. Check the USB pendrive and use Export Reports again when ready.\n\nNo data will be erased until you confirm a successful export.',
+                            titleText || 'Export Reports'
+                        );
+                    }
+                }
+            });
+            return;
+        }
+        window._reportExportAutoRetryAllowed = true;
+        if (!exportId) {
+            if (typeof showAppModal === 'function') {
+                showAppModal('Could not confirm export (missing session). Please export again.', titleText);
+            }
+            return;
+        }
+        if (typeof showLoadingOverlay === 'function') {
+            showLoadingOverlay(titleText, 'Confirming export...', { cancellable: false });
+        }
+        apiRequest(base + '/api/reports/export/confirm', {
+            method: 'POST',
+            body: { export_id: exportId, verified: true }
+        }).then(function (confirmRes) {
+            if (typeof hideLoadingOverlay === 'function') hideLoadingOverlay();
+            if (confirmRes && confirmRes.success && confirmRes.scheduled) {
+                if (typeof showAppModal === 'function') {
+                    showAppModal(
+                        'Report export successful.',
+                        titleText,
+                        function () {
+                            showReportExportRetentionModal(confirmRes.reports_scheduled).then(function () {
+                                if (typeof loadReports === 'function') {
+                                    loadReports(typeof currentReportFilter !== 'undefined' ? currentReportFilter : null);
+                                }
+                            });
+                        }
+                    );
+                }
+            } else {
+                if (typeof showAppModal === 'function') {
+                    showAppModal(
+                        (confirmRes && confirmRes.error) || 'Could not schedule retention',
+                        titleText
+                    );
+                }
+            }
+        }).catch(function (confirmErr) {
+            if (typeof hideLoadingOverlay === 'function') hideLoadingOverlay();
+            var text = typeof _friendlyExportError === 'function' ? _friendlyExportError(confirmErr) : String(confirmErr);
+            if (typeof showAppModal === 'function') showAppModal(text, titleText);
+        });
+    });
+}
+
+
 function _exportReportsWithFlow(reportIds, opts) {
     var ids = (reportIds || []).map(function (x) { return parseInt(x, 10); }).filter(function (x) { return !isNaN(x) && x > 0; });
     if (!ids.length) {
@@ -2287,6 +3017,7 @@ function _exportReportsWithFlow(reportIds, opts) {
                     var batchId = stageRes && (stageRes.batchId || stageRes.batch_id);
                     var payload = { report_ids: ids, device_path: devicePath };
                     if (batchId) payload.batch_id = batchId;
+                    window._pendingExportRetryIds = ids;
                     return _streamExportReports(payload, titleText, exportHeaders);
                 });
             });
@@ -2413,12 +3144,26 @@ function _handleExportEvent(evt, titleText) {
         if (typeof setLoadingProgress === 'function') setLoadingProgress(100, 'Export complete', '');
         setTimeout(function () {
             if (typeof hideLoadingOverlay === 'function') hideLoadingOverlay();
-            var msg = _summariseExportResult(evt);
-            if (evt.export_directory) msg += '\n' + evt.export_directory;
-            if (typeof showAppModal === 'function') showAppModal(msg, titleText);
-            else kioskAlert(msg);
-            if (typeof loadReports === 'function') {
-                loadReports(typeof currentReportFilter !== 'undefined' ? currentReportFilter : null);
+            if (evt.ok && (evt.export_id || evt.batchId || evt.batch_id)) {
+                window._pendingExportRetryIds = (window._pendingExportRetryIds || null);
+                if (typeof _confirmReportExportAfterUsb === 'function') {
+                    _confirmReportExportAfterUsb(evt, titleText, window._pendingExportRetryIds || null);
+                } else {
+                    var msg = _summariseExportResult(evt);
+                    if (typeof showAppModal === 'function') showAppModal(msg, titleText);
+                }
+            } else if (evt.ok) {
+                var msgOk = _summariseExportResult(evt);
+                if (evt.export_directory) msgOk += '\n' + evt.export_directory;
+                if (typeof showAppModal === 'function') showAppModal(msgOk, titleText);
+                else kioskAlert(msgOk);
+                if (typeof loadReports === 'function') {
+                    loadReports(typeof currentReportFilter !== 'undefined' ? currentReportFilter : null);
+                }
+            } else {
+                var failMsg = 'Export finished but no files were written.';
+                if (typeof showAppModal === 'function') showAppModal(failMsg, titleText);
+                else kioskAlert(failMsg);
             }
         }, 350);
         return;
@@ -2440,15 +3185,14 @@ async function exportFilteredReports() {
         }
         return;
     }
-    var filter = currentReportFilter || 'all';
+    // Reports export always includes every report type (test + validation + calibration).
+    // Do not inherit the Reports page type filter — that previously dropped validation/calibration.
+    var filter = 'all';
     if (typeof showLoadingOverlay === 'function') {
         showLoadingOverlay('Export Reports', 'Loading report list...', { cancellable: false });
     }
     try {
-        var reports = await getReports();
-        if (filter !== 'all' && filter !== 'audit') {
-            reports = reports.filter(function (r) { return (r.type || 'test') === filter; });
-        }
+        var reports = await getReports(filter);
         var ids = reports.map(function (r) { return r.id; }).filter(function (id) { return id != null; });
         if (typeof hideLoadingOverlay === 'function') hideLoadingOverlay();
         if (!ids.length) {
@@ -2463,7 +3207,7 @@ async function exportFilteredReports() {
         if (confirmFn) {
             proceed = await confirmFn(
                 'Export ' + ids.length + ' report' + (ids.length === 1 ? '' : 's') +
-                ' to USB (filter: ' + filter + ')?',
+                ' to USB (all report types)?',
                 'Export Reports'
             );
         }
@@ -2604,7 +3348,58 @@ async function openRecipePrintPreview(recipeId) {
     goToPage('recipe-print-preview');
 }
 
+
+/** Build recipe object for Preview/Print Recipe from a report preview (Leak Test parity). */
+function recipeFromReportPreview(preview) {
+    if (!preview || typeof preview !== 'object') return null;
+    var reportTypeNorm = String(preview.type || 'test').trim().toLowerCase();
+    if (reportTypeNorm && reportTypeNorm !== 'test') return null;
+    var td = (preview.testData && typeof preview.testData === 'object') ? preview.testData : {};
+    var nested = (td.recipe && typeof td.recipe === 'object') ? td.recipe : {};
+    var top = (preview.recipe && typeof preview.recipe === 'object') ? preview.recipe : {};
+    var fallback = (typeof lastTestRunRecipe !== 'undefined' && lastTestRunRecipe) ? lastTestRunRecipe : {};
+    var recipe = Object.assign({}, fallback, top, nested, td, {
+        id: top.id != null ? top.id : (nested.id != null ? nested.id : (td.id != null ? td.id : fallback.id)),
+        name: top.name || nested.name || td.name || fallback.name,
+        productName: top.productName || nested.productName || td.productName || fallback.productName,
+        batchNumber: top.batchNumber || nested.batchNumber || td.batchNumber || td.batch || fallback.batchNumber || fallback.batch,
+        analysisReportNo: top.analysisReportNo || nested.analysisReportNo || td.analysisReportNo || fallback.analysisReportNo || '',
+        unit: top.unit || nested.unit || td.unit || fallback.unit,
+        shape: top.shape || nested.shape || td.shape || fallback.shape,
+        customShapeName: top.customShapeName || nested.customShapeName || td.customShapeName || fallback.customShapeName,
+        parameters: td.parameters || nested.parameters || top.parameters || fallback.parameters,
+        parameterSamples: td.parameterSamples || nested.parameterSamples || top.parameterSamples || fallback.parameterSamples,
+        parameterTolerances: td.parameterTolerances || nested.parameterTolerances || top.parameterTolerances || fallback.parameterTolerances,
+        sampleSize: td.sampleSize != null ? td.sampleSize : (nested.sampleSize != null ? nested.sampleSize : (top.sampleSize != null ? top.sampleSize : fallback.sampleSize)),
+        mode: td.mode || nested.mode || top.mode || fallback.mode,
+        distanceUnit: td.distanceUnit || nested.distanceUnit || top.distanceUnit || fallback.distanceUnit,
+        weightUnit: td.weightUnit || nested.weightUnit || top.weightUnit || fallback.weightUnit
+    });
+    if (preview.factorySettings) recipe.factorySettings = preview.factorySettings;
+    else if (td.factorySettings) recipe.factorySettings = td.factorySettings;
+    var hasIdentity = !!(recipe.productName || recipe.name || recipe.id);
+    var params = recipe.parameters || {};
+    var hasParams = !!(params && typeof params === 'object' && Object.keys(params).length);
+    if (!hasIdentity && !hasParams && recipe.sampleSize == null) return null;
+    return recipe;
+}
+
 async function handlePreviewRecipe() {
+    if (typeof isReportPreviewNavigationLocked === 'function' &&
+        isReportPreviewNavigationLocked(window._lastReportPreview)) {
+        if (typeof showAppModal === 'function') {
+            showAppModal(
+                'This report is awaiting approval. Complete Pass/Fail and sign, or tap Approve later before opening the recipe.',
+                'Report'
+            );
+        } else {
+            kioskAlert('This report is awaiting approval. Complete Pass/Fail and sign, or tap Approve later before opening the recipe.');
+        }
+        return;
+    }
+    if (!currentReportRecipe && typeof recipeFromReportPreview === 'function') {
+        currentReportRecipe = recipeFromReportPreview(window._lastReportPreview || currentReportData);
+    }
     if (!currentReportRecipe) {
         kioskAlert('No recipe data available for this report.');
         return;
@@ -2614,6 +3409,9 @@ async function handlePreviewRecipe() {
 }
 
 async function handlePrintRecipe() {
+    if (!currentReportRecipe && typeof recipeFromReportPreview === 'function') {
+        currentReportRecipe = recipeFromReportPreview(window._lastReportPreview || currentReportData);
+    }
     if (!currentReportRecipe) {
         kioskAlert('No recipe data available for this report.');
         return;
@@ -2784,6 +3582,15 @@ async function populateReportPreviewDom(stored) {
         if (ridForPrint != null && typeof buildReportPrintPayload === 'function') {
             currentReportData = buildReportPrintPayload(stored, ridForPrint);
         }
+        // Leak Test parity: always bind recipe for Preview/Print Recipe even on A4 text path.
+        var reportTypeNormA4 = String((stored && stored.type) || 'test').trim().toLowerCase();
+        if (typeof recipeFromReportPreview === 'function') {
+            currentReportRecipe = (reportTypeNormA4 === 'test') ? recipeFromReportPreview(stored) : null;
+        }
+        var previewRecipeBtnA4 = document.getElementById('btn-preview-recipe');
+        if (previewRecipeBtnA4) {
+            previewRecipeBtnA4.style.display = (reportTypeNormA4 === 'validation' || reportTypeNormA4 === 'calibration') ? 'none' : '';
+        }
         if (typeof applyReportPreviewLockUi === 'function') {
             applyReportPreviewLockUi(stored);
         }
@@ -2876,6 +3683,7 @@ async function populateReportPreviewDom(stored) {
         name: recipeIdentity.name || tdForRecipe.name || recipeFallback.name,
         productName: recipeIdentity.productName || tdForRecipe.productName || recipeFallback.productName,
         batchNumber: recipeIdentity.batchNumber || tdForRecipe.batchNumber || tdForRecipe.batch || recipeFallback.batchNumber,
+        analysisReportNo: recipeIdentity.analysisReportNo || tdForRecipe.analysisReportNo || recipeFallback.analysisReportNo || '',
         unit: recipeIdentity.unit || tdForRecipe.unit || recipeFallback.unit
     });
     if (tdForRecipe.sampleSize != null) recipe.sampleSize = tdForRecipe.sampleSize;
@@ -2934,6 +3742,10 @@ async function populateReportPreviewDom(stored) {
     // Test Information
     setEl('report-product-name', recipe.productName || '--');
     setEl('report-batch-number', recipe.batchNumber || recipe.batch || '--');
+    var reportArNo = (typeof resolveAnalysisReportNo === 'function')
+        ? resolveAnalysisReportNo(recipe, td)
+        : String((recipe && recipe.analysisReportNo) || (td && td.analysisReportNo) || '').trim();
+    setEl('report-analysis-no', reportArNo || '--');
     var modeVal = (stored && stored.testData && stored.testData.mode) || (recipe && recipe.mode) || 'auto';
     setEl('report-mode', modeVal === 'manual' ? 'Manual' : 'Auto');
     setEl('report-shape', shape.charAt(0).toUpperCase() + shape.slice(1));
@@ -4498,12 +5310,14 @@ async function loadRecipeById(recipeId) {
 function showBatchNumberModal() {
     const modal = document.getElementById('batch-number-modal');
     const batchInput = document.getElementById('load-recipe-batch-input');
+    const batchSizeInput = document.getElementById('load-recipe-batch-size-input');
+    const arInput = document.getElementById('load-recipe-analysis-no');
     
     if (modal) {
-        // Always clear the input field when modal appears
-        if (batchInput) {
-            batchInput.value = '';
-        }
+        // Always clear run-specific fields when modal appears (same as leaktest)
+        if (batchInput) batchInput.value = '';
+        if (batchSizeInput) batchSizeInput.value = '';
+        if (arInput) arInput.value = '';
         modal.style.display = 'flex';
         // Focus on input after modal is shown
         setTimeout(() => {
@@ -4519,12 +5333,20 @@ function showBatchNumberModal() {
 function closeBatchNumberModal() {
     const modal = document.getElementById('batch-number-modal');
     if (modal) modal.style.display = 'none';
+    const batchInput = document.getElementById('load-recipe-batch-input');
+    const batchSizeInput = document.getElementById('load-recipe-batch-size-input');
+    const arInput = document.getElementById('load-recipe-analysis-no');
+    if (batchInput) batchInput.value = '';
+    if (batchSizeInput) batchSizeInput.value = '';
+    if (arInput) arInput.value = '';
     pendingRecipeToLoad = null;
 }
 
 // Confirm batch number and load recipe
 function confirmBatchNumberAndLoad() {
     const batchInput = document.getElementById('load-recipe-batch-input');
+    const batchSizeInput = document.getElementById('load-recipe-batch-size-input');
+    const arInput = document.getElementById('load-recipe-analysis-no');
     
     if (!batchInput || !batchInput.value.trim()) {
         kioskAlert('Please enter a batch number');
@@ -4547,10 +5369,23 @@ function confirmBatchNumberAndLoad() {
         return;
     }
     
-    // Update recipe with new batch number
+    // Update recipe with batch + optional Analysis Report No. (leaktest mapping)
     const batchNumber = batchInput.value.trim();
+    const batchSizeRaw = batchSizeInput ? String(batchSizeInput.value || '').trim() : '';
+    let batchSize = null;
+    if (batchSizeRaw !== '') {
+        batchSize = parseInt(batchSizeRaw, 10);
+        if (isNaN(batchSize) || batchSize < 1) {
+            kioskAlert('Batch size must be a whole number of 1 or more, or leave blank.');
+            if (batchSizeInput) batchSizeInput.focus();
+            return;
+        }
+    }
+    const analysisReportNo = arInput ? String(arInput.value || '').trim() : '';
     const recipeToLoad = { ...pendingRecipeToLoad };
     recipeToLoad.batchNumber = batchNumber;
+    recipeToLoad.batchSize = batchSize;
+    recipeToLoad.analysisReportNo = analysisReportNo;
     
     closeBatchNumberModal();
     // Safety: ensure we still mark this run as load-recipe before backoff/test begins.
@@ -4673,10 +5508,14 @@ async function editRecipe(recipeId) {
         const productNameInput = document.getElementById('recipe-product-name');
         if (productNameInput) productNameInput.value = recipe.productName || '';
 
-        // Populate Batch and Sample Size
+        // Populate Batch, optional A.R., and Sample Size
         const batchNumberInput = document.getElementById('recipe-batch-number');
+        const batchSizeInput = document.getElementById('recipe-batch-size');
+        const arInput = document.getElementById('recipe-analysis-report-no');
         const sampleSizeInput = document.getElementById('sample-size');
         if (batchNumberInput) batchNumberInput.value = recipe.batchNumber || '';
+        if (batchSizeInput) batchSizeInput.value = (recipe.batchSize != null && recipe.batchSize !== '') ? recipe.batchSize : '';
+        if (arInput) arInput.value = recipe.analysisReportNo || '';
         if (sampleSizeInput) sampleSizeInput.value = recipe.sampleSize || 10;
 
         // Populate parameters and parameter samples
@@ -4829,6 +5668,7 @@ function putHardnessTestRunCheckpoint(phase, extra) {
             productName: (r.productName || r.name) || '',
             recipeId: r.id,
             batchNumber: r.batchNumber || r.batch,
+            analysisReportNo: r.analysisReportNo || null,
             shape: r.shape,
             parameters: r.parameters,
             parameterSamples: r.parameterSamples || {},
@@ -4854,6 +5694,7 @@ function putHardnessTestRunCheckpoint(phase, extra) {
                 sampleSize: sampleSize,
                 productName: (r.productName || r.name) || '',
                 batchNumber: r.batchNumber || r.batch,
+            analysisReportNo: r.analysisReportNo || null,
                 shape: r.shape,
                 parameters: r.parameters,
                 parameterSamples: r.parameterSamples || {},
@@ -4978,6 +5819,19 @@ function startTestRun(recipe) {
     const productName = recipe.productName || 'Unknown';
     setText('run-product-name', productName);
     setText('run-batch-no', recipe.batchNumber || recipe.batch || recipe.batchNo || '--');
+    // Optional Analysis Report No. (leaktest mapping) — hide when empty
+    var arNo = (typeof resolveAnalysisReportNo === 'function')
+        ? resolveAnalysisReportNo(recipe, null)
+        : String(recipe.analysisReportNo || '').trim();
+    var arEl = document.getElementById('run-analysis-no');
+    var arLabel = document.getElementById('run-analysis-no-label');
+    var arSep = document.getElementById('run-analysis-no-sep');
+    if (arEl) {
+        arEl.textContent = arNo || '--';
+        arEl.style.display = arNo ? '' : 'none';
+    }
+    if (arLabel) arLabel.style.display = arNo ? '' : 'none';
+    if (arSep) arSep.style.display = arNo ? '' : 'none';
 
     // Reset control buttons
     const btnAction = document.getElementById('btn-test-start-abort');
@@ -5638,6 +6492,7 @@ async function runHardnessTestLoop() {
             name: (r.productName || 'Test') + ' - ' + (r.batchNumber || r.batch || 'N/A'),
             productName: r.productName,
             batchNumber: r.batchNumber || r.batch,
+            analysisReportNo: r.analysisReportNo || null,
             shape: r.shape,
             parameters: r.parameters,
             parameterSamples: r.parameterSamples || {},
@@ -5748,6 +6603,7 @@ function toggleTestRunState() {
                     name: (r.productName || 'Test') + ' - ' + (r.batchNumber || r.batch || 'N/A'),
                     productName: r.productName,
                     batchNumber: r.batchNumber || r.batch,
+            analysisReportNo: r.analysisReportNo || null,
                     shape: r.shape,
                     parameters: r.parameters,
                     parameterSamples: r.parameterSamples || {},
@@ -5942,6 +6798,7 @@ function handleSampleFailureEndTest() {
             name: (r.productName || 'Test') + ' - ' + (r.batchNumber || r.batch || 'N/A'),
             productName: r.productName,
             batchNumber: r.batchNumber || r.batch,
+            analysisReportNo: r.analysisReportNo || null,
             shape: r.shape,
             parameters: r.parameters,
             parameterSamples: r.parameterSamples || {},
@@ -6677,7 +7534,7 @@ function closeGenericModal() {
 function showFactoryResetConfirm() {
     showModal(
         'Factory Reset',
-        'Are you sure you want to factory reset? This will permanently delete all reports, recipes, and users. This action cannot be undone.',
+        'Are you sure you want to factory reset? This will permanently delete all reports, recipes, users, audit trails, and fingerprint enrollments from this machine (sensor, SD, and internal pen drive). Factory settings (company/model/serial) are kept. This cannot be undone.',
         function (confirmed) {
             if (!confirmed) return;
             apiRequest('/api/data/factory-reset', { method: 'POST', body: '{}' })
@@ -6685,9 +7542,15 @@ function showFactoryResetConfirm() {
                     currentUser = null;
                     window.currentUser = null;
                     try { localStorage.removeItem('currentUser'); } catch (e) {}
-                    var msg = 'Factory reset completed. All reports, recipes, users, and fingerprint enrollments have been deleted.';
+                    var msg = 'Factory reset completed. All reports, recipes, users, audit trails, and fingerprint enrollments have been deleted from sensor, SD, and internal storage.';
                     if (result && result.biometricClearError) {
                         msg += ' Fingerprint sensor warning: ' + result.biometricClearError;
+                    }
+                    if (result && result.reportsRemaining) {
+                        msg += ' Warning: ' + result.reportsRemaining + ' report(s) could not be cleared — retry factory reset.';
+                    }
+                    if (result && result.membersRemaining) {
+                        msg += ' Warning: ' + result.membersRemaining + ' user(s) could not be cleared — retry factory reset.';
                     }
                     showModal('Factory Reset', msg);
                     if (typeof showLoginScreen === 'function') showLoginScreen();
@@ -7552,7 +8415,7 @@ async function updateFactorySettingsDisplays() {
         if (loginFooterInfo && loginFooterModelNo && loginFooterSerialNo) {
             loginFooterModelNo.textContent = modelNo || '--';
             loginFooterSerialNo.textContent = serialNo || '--';
-            loginFooterInfo.style.display = hasDeviceInfo ? '' : 'none';
+            loginFooterInfo.style.display = hasDeviceInfo ? 'block' : 'none';
         }
 
         console.log('[Factory Settings] Updated displays with settings:', factorySettings);
@@ -7769,6 +8632,7 @@ function updateSettingsVisibility() {
         el.style.display = ok ? '' : 'none';
     }
     showIf('.settings-datetime', 'edit-datetime');
+    showIf('.settings-user-groups', 'user-manage');
     showIf('.settings-recipes', 'recipe-list');
     var disableCard = document.querySelector('.settings-disable');
     if (disableCard) {
@@ -7801,11 +8665,9 @@ function exportFromSelection(type) {
         if (typeof exportAuditTrails === 'function') exportAuditTrails();
         return;
     }
+    // Reports card = every approved/aborted report (test + validation + calibration).
+    if (typeof currentReportFilter !== 'undefined') currentReportFilter = 'all';
     if (typeof exportFilteredReports === 'function') {
-        // Ensure filter is not stuck on audit
-        if (typeof currentReportFilter !== 'undefined' && currentReportFilter === 'audit') {
-            currentReportFilter = 'all';
-        }
         exportFilteredReports();
         return;
     }
@@ -7972,11 +8834,17 @@ function canViewAuditLog() {
     var u = window.currentUser;
     if (!u) return false;
     if (String(u.role || '').toLowerCase() === 'factory') return true;
+    if (typeof userHasInternalKey === 'function') return userHasInternalKey(u, 'audit-view');
     if (typeof canAccess === 'function') return canAccess(u, 'audit-view');
     return false;
 }
 
 function initAuditReportsVisibility() {
+    // Prefer full hub visibility (reports icons vs audit icon) when available.
+    if (typeof refreshReportsActionButtons === 'function') {
+        refreshReportsActionButtons();
+        return;
+    }
     var auditBtn = document.querySelector('.reports-filter-audit');
     if (auditBtn) auditBtn.style.display = canViewAuditLog() ? '' : 'none';
 }
@@ -8067,23 +8935,66 @@ function showProfilePasswordResetScreen(username) {
     }, 350);
 }
 
-function showAdminUnlockPasswordResetScreen(memberId, username) {
+function showAdminUnlockPasswordResetScreen(memberId, username, opts) {
+    opts = opts || {};
     window._adminUnlockMemberId = memberId;
     window._passwordExpiredUsername = username || '';
-    window._mandatoryPasswordResetPending = false;
     window._passwordResetScreenMode = 'admin-unlock';
+    window._adminTempPasswordRestoreStatus = opts.restoreStatus || 'locked';
+    window._adminTempPasswordContext = opts.context || 'unlock';
+    window._mandatoryPasswordResetPending = false;
     var titleEl = document.getElementById('password-reset-page-title');
     var subEl = document.getElementById('password-reset-page-subtitle');
     var oldWrap = document.getElementById('expired-reset-old-password-wrap');
-    if (titleEl) titleEl.textContent = 'Set New Password';
-    if (subEl) subEl.textContent = 'Account unlocked. Set a new password for this profile (current password not required).';
+    var cancelBtn = document.getElementById('password-reset-cancel-btn');
+    if (titleEl) titleEl.textContent = 'Set Temporary Password';
+    if (subEl) {
+        subEl.textContent = (opts.context === 'enable')
+            ? 'Account enabled. Set a temporary password for this profile. The user must change it on next login.'
+            : 'Account unlocked. Set a temporary password for this profile. The user must change it on next login.';
+    }
     if (oldWrap) oldWrap.style.display = 'none';
+    if (cancelBtn) {
+        cancelBtn.style.display = '';
+        cancelBtn.setAttribute('onclick', 'cancelAdminUnlockPasswordReset()');
+    }
     if (typeof goToPage === 'function') goToPage('password-expired-reset');
     setTimeout(function () {
-        _preparePasswordResetFields(username, null);
+        if (typeof _preparePasswordResetFields === 'function') _preparePasswordResetFields(username, null);
+        var userEl = document.getElementById('expired-reset-username');
         var oldEl = document.getElementById('expired-reset-old-password');
+        var newEl = document.getElementById('expired-reset-new-password');
+        var confEl = document.getElementById('expired-reset-confirm-password');
+        if (userEl) userEl.value = username || '';
         if (oldEl) oldEl.value = '';
+        if (newEl) newEl.value = '';
+        if (confEl) confEl.value = '';
+        if (newEl && typeof newEl.focus === 'function') newEl.focus();
     }, 60);
+}
+
+function cancelAdminUnlockPasswordReset() {
+    var mid = window._adminUnlockMemberId;
+    var restoreStatus = window._adminTempPasswordRestoreStatus || 'locked';
+    var oldWrap = document.getElementById('expired-reset-old-password-wrap');
+    if (oldWrap) oldWrap.style.display = '';
+    var cancelBtn = document.getElementById('password-reset-cancel-btn');
+    if (cancelBtn) cancelBtn.style.display = 'none';
+    window._passwordResetScreenMode = '';
+    window._adminUnlockMemberId = null;
+    window._adminTempPasswordRestoreStatus = null;
+    window._adminTempPasswordContext = null;
+    if (mid && typeof apiRequest === 'function' && typeof API_BASE !== 'undefined') {
+        apiRequest(API_BASE + '/api/data/members/' + mid, {
+            method: 'PUT',
+            body: { id: mid, status: restoreStatus }
+        }).catch(function () { /* best effort */ }).then(function () {
+            if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
+        });
+    } else if (typeof loadMembersAndRender === 'function') {
+        loadMembersAndRender();
+    }
+    if (typeof goToPage === 'function') goToPage('manage-members');
 }
 
 function submitPasswordResetFromLoginPage() {
@@ -8138,7 +9049,7 @@ function submitExpiredPasswordReset() {
             if (res.ok) {
                 window._passwordResetScreenMode = '';
                 window._adminUnlockMemberId = null;
-                kioskAlert('Password set. The user can log in with the new password.');
+                kioskAlert('Temporary password set. The user must change it on next login.');
                 if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
                 if (typeof goToPage === 'function') goToPage('manage-members');
             } else {
@@ -8187,11 +9098,32 @@ function submitExpiredPasswordReset() {
     }).then(function (r) { return r.json().then(function (b) { return { ok: r.ok, body: b }; }); })
       .then(function (res) {
         if (res.ok && res.body && (res.body.success || res.body.ok)) {
+            var wasMandatory = !!window._mandatoryPasswordResetPending;
+            var resetUser = String(user || window._passwordExpiredUsername || '').trim();
             window._mandatoryPasswordResetPending = false;
             window._passwordResetScreenMode = '';
-            kioskAlert('Password updated. Please log in.');
-            if (typeof showLoginScreen === 'function') showLoginScreen();
-            else if (typeof goToPage === 'function') goToPage('login');
+            window._passwordExpiredUsername = '';
+            // Mandatory / expired reset must end the session so the user logs in with the new password.
+            try { currentUser = null; } catch (eClr) {}
+            window.currentUser = null;
+            try { localStorage.removeItem('currentUser'); } catch (eLs) {}
+            if (typeof _restoreSidebarAndHeaderAfterExpiredReset === 'function') {
+                _restoreSidebarAndHeaderAfterExpiredReset();
+            }
+            var loginUid = document.getElementById('login-uid');
+            var loginPwd = document.getElementById('login-pwd');
+            if (typeof showLoginScreen === 'function') {
+                showLoginScreen();
+            } else if (typeof goToPage === 'function') {
+                goToPage('login');
+            }
+            if (loginUid) loginUid.value = resetUser;
+            if (loginPwd) loginPwd.value = '';
+            kioskAlert(
+                wasMandatory
+                    ? 'Password updated. Please log in with your new password.'
+                    : 'Password updated. Please log in with your new password.'
+            );
         } else {
             kioskAlert((res.body && (res.body.error || res.body.message)) || 'Password reset failed');
         }

@@ -316,7 +316,8 @@
 }
 
 .shape-card#shape-oblong,
-.shape-card#shape-round {
+.shape-card#shape-round,
+.shape-card#shape-other {
     background: var(--glass-bg);
     border-color: var(--glass-border);
 }
@@ -340,9 +341,52 @@
 }
 
 .shape-card#shape-oblong:hover,
-.shape-card#shape-round:hover {
+.shape-card#shape-round:hover,
+.shape-card#shape-other:hover {
     border-color: rgba(255, 255, 255, 0.4);
     box-shadow: var(--shadow-xl);
+}
+
+.other-shape-section {
+    max-width: 640px;
+    margin: 0 auto var(--spacing-xl);
+    padding: var(--spacing-lg);
+    text-align: left;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid var(--glass-border);
+    border-radius: var(--radius-lg);
+}
+
+.other-shape-name-group {
+    margin-bottom: var(--spacing-md);
+}
+
+.other-shape-name-group label,
+.other-shape-params-label {
+    display: block;
+    color: white;
+    font-weight: 600;
+    margin-bottom: 8px;
+}
+
+.other-shape-params-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px 16px;
+}
+
+.other-shape-params-grid .checkbox-label {
+    color: white;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.other-shape-error {
+    color: #E53E3E;
+    font-size: 14px;
+    margin: 12px 0 0;
+    text-align: center;
 }
 
 /* Active selection */
@@ -1077,6 +1121,40 @@ select.input-field {
     background: #0f766e;
 }
 
+.reports-filter-unapproved {
+    background: #b45309;
+    border-color: #b45309;
+}
+
+.reports-filter-unapproved:hover {
+    background: #92400e;
+    border-color: #92400e;
+}
+
+.report-status-badge {
+    display: inline-block;
+    padding: 3px 8px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.2;
+}
+
+.report-status-pending {
+    background: #FEF3C7;
+    color: #92400E;
+}
+
+.report-status-approved {
+    background: #D1FAE5;
+    color: #047857;
+}
+
+.report-status-aborted {
+    background: #FEE2E2;
+    color: #B91C1C;
+}
+
 .reports-filter-export {
     background: #ea580c;
     border-color: #c2410c;
@@ -1677,22 +1755,22 @@ select.input-field {
 }
 
 .settings-card {
-    background: linear-gradient(135deg, #3b82f6, #2563eb);
-    border: none;
-    border-radius: var(--radius-lg);
-    padding: 24px 20px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 18px;
+    padding: 24px 16px;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
     gap: 12px;
     cursor: pointer;
-    transition: all 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
-    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
-    min-height: 140px;
-    max-height: 160px;
+    transition: transform var(--transition-smooth), box-shadow var(--transition-smooth);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+    min-height: 148px;
     position: relative;
     overflow: hidden;
+    color: white;
+    box-sizing: border-box;
 }
 
 .settings-card::before {
@@ -4472,7 +4550,7 @@ body.keyboard-open {
     pointer-events: none;
 }
 
-/* Test run per-parameter status (Pass / T1-T2 / Fail) */
+/* Test run per-parameter status (Pass / Fail) */
 .run-param-status {
     display: inline-block;
     margin-top: 6px;
@@ -4489,11 +4567,6 @@ body.keyboard-open {
     background: #D1FAE5;
     border-color: #10B981;
     color: #047857;
-}
-.run-param-status[data-status="t1-t2"] {
-    background: #FEF3C7;
-    border-color: #F59E0B;
-    color: #B45309;
 }
 .run-param-status[data-status="fail"] {
     background: #FEE2E2;
