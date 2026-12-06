@@ -25,6 +25,30 @@ _writable() {
 
 _ensure_dirs() {
   mkdir -p "$STORAGE_DIR" "$REPORTS_DIR" "$AUDIT_DB_DIR" 2>/dev/null || true
+  # Always provision all product trees so `sudo run <product>` does not race mkdir.
+  mkdir -p \
+    "$INTERNAL_USB_PATH/storage" \
+    "$INTERNAL_USB_PATH/reports" \
+    "$INTERNAL_USB_PATH/db" \
+    "$INTERNAL_USB_PATH/leaktest/storage" \
+    "$INTERNAL_USB_PATH/leaktest/reports" \
+    "$INTERNAL_USB_PATH/leaktest/db" \
+    "$INTERNAL_USB_PATH/friability/storage" \
+    "$INTERNAL_USB_PATH/friability/reports" \
+    "$INTERNAL_USB_PATH/friability/db" \
+    "$INTERNAL_USB_PATH/tapdensity/storage" \
+    "$INTERNAL_USB_PATH/tapdensity/reports" \
+    "$INTERNAL_USB_PATH/tapdensity/db" \
+    "$INTERNAL_USB_PATH/rss/storage" \
+    "$INTERNAL_USB_PATH/rss/reports" \
+    "$INTERNAL_USB_PATH/rss/db" \
+    "$INTERNAL_USB_PATH/dtcfr/storage" \
+    "$INTERNAL_USB_PATH/dtcfr/reports" \
+    "$INTERNAL_USB_PATH/dtcfr/db" \
+    "$INTERNAL_USB_PATH/dissolution/storage" \
+    "$INTERNAL_USB_PATH/dissolution/reports" \
+    "$INTERNAL_USB_PATH/dissolution/db" \
+    2>/dev/null || true
 }
 
 _repair() {

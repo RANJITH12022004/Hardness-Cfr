@@ -1,5 +1,6 @@
 [Unit]
-Description=Run Hardness CFR kiosk health check every minute
+Description=Run CFR kiosk health check every minute
+ConditionPathExists=/etc/kiosk/active.env
 
 [Timer]
 OnBootSec=45

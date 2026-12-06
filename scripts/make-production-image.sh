@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# Create a shrunk Hardness CFR production OS image (.img.gz) from the live SD.
+# Create a shrunk multi-project CFR production OS image (.img.gz) from the live SD.
+# Flashed cards are always unprovisioned: first boot is a terminal, then
+#   sudo mount-internal-usb && sudo run hardness CFR
+#   or sudo run leaktest cfr | friability cfr | tapdensity cfr | rss cfr | dtcfr | dissolution cfr
 #
 # Copies only allocated partitions (through end of rootfs), offline-shrinks the
 # root filesystem to used + margin, then gzip-compresses with pv progress/ETA.
@@ -108,7 +111,7 @@ MIN_FREE=$((14 * 1024 * 1024 * 1024))
 log "export free=$(numfmt --to=iec-i --suffix=B "$EXPORT_FREE" 2>/dev/null || echo "$EXPORT_FREE")"
 
 STAMP="$(date +%Y%m%d-%H%M%S)"
-IMG="$EXPORT_MOUNT/Hardness-Cfr-${STAMP}.img"
+IMG="$EXPORT_MOUNT/CFR-Kiosk-${STAMP}.img"
 GZ="${IMG}.gz"
 SHA="${GZ}.sha256"
 LOOP=""
@@ -172,6 +175,24 @@ _e2fsck() {
   fi
 }
 
+_e2fsck "$ROOT_PART"
+
+# Unprovision the clone so a flashed card boots to the terminal, not this
+# machine's currently selected project.
+log "unprovisioning image rootfs (strip active.env, restore tty1 autologin)"
+IMG_MNT="$(mktemp -d /tmp/cfr-img-root.XXXXXX)"
+if ! mount "$ROOT_PART" "$IMG_MNT"; then
+  rmdir "$IMG_MNT" 2>/dev/null || true
+  die "could not mount image root $ROOT_PART"
+fi
+if ! /bin/bash /opt/kiosk/scripts/kiosk_unprovision_rootfs.sh "$IMG_MNT"; then
+  umount "$IMG_MNT" 2>/dev/null || umount -l "$IMG_MNT" 2>/dev/null || true
+  rmdir "$IMG_MNT" 2>/dev/null || true
+  die "image unprovision failed — refusing to ship a pre-selected project"
+fi
+sync
+umount "$IMG_MNT" || die "could not unmount $IMG_MNT"
+rmdir "$IMG_MNT" 2>/dev/null || true
 _e2fsck "$ROOT_PART"
 
 # Shrink to minimum, then grow by margin for production headroom

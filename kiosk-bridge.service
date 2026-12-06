@@ -1,7 +1,8 @@
 [Unit]
-Description=Tablet Hardness Tester kiosk API (Flask app.py)
+Description=CFR kiosk API (Flask bridge for the selected project)
 After=local-fs.target media-usb_internal.mount kiosk-internal-usb-mount.service
 Wants=local-fs.target media-usb_internal.mount kiosk-internal-usb-mount.service
+ConditionPathExists=/etc/kiosk/active.env
 
 [Service]
 Type=simple
@@ -9,15 +10,11 @@ User=rle
 Group=rle
 Environment=PYTHONUNBUFFERED=1
 Environment=INTERNAL_USB_PATH=/media/usb_internal
-Environment=STORAGE_DIR=/media/usb_internal/storage
-Environment=REPORTS_DIR=/media/usb_internal/reports
-Environment=AUDIT_DB_DIR=/media/usb_internal/db
 Environment=INTERNAL_USB_UUIDS=C09D-FF4F
 Environment=INTERNAL_USB_UUID=C09D-FF4F
 Environment=INTERNAL_USB_PKNAME=sda
 Environment=INTERNAL_USB_PARTITION=/dev/sda1
-Environment=SCALE_PORT=/dev/ttyAMA5
-Environment=SCALE_BAUD=9600
+EnvironmentFile=-/etc/kiosk/active.env
 WorkingDirectory=/opt/kiosk
 
 ExecStartPre=/bin/bash /opt/kiosk/scripts/kiosk_harden_permissions.sh
@@ -26,7 +23,7 @@ ExecStartPre=+/bin/bash /opt/kiosk/scripts/kiosk_mount_internal_usb.sh
 ExecStartPre=/bin/bash /opt/kiosk/scripts/kiosk_pre_start_port.sh
 ExecStartPre=/bin/bash /opt/kiosk/scripts/kiosk_rtc_boot.sh
 
-ExecStart=/bin/bash /opt/kiosk/run_kiosk_app.sh
+ExecStart=/bin/bash /opt/kiosk/scripts/run_active_app.sh
 # Flush VFAT metadata on clean stop (reduces dirty-bit after orderly shutdown)
 ExecStop=+/bin/bash /opt/kiosk/scripts/kiosk_repair_internal_usb.sh sync
 ExecStopPost=+/bin/sync

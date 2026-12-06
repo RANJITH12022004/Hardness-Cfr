@@ -1,94 +1,105 @@
-# Kiosk Autostart Setup Instructions
+# Kiosk autostart (multi-project)
 
-This document describes how to enable automatic startup of the kiosk application on Raspberry Pi boot.
+A freshly written SD card boots to an autologin shell on tty1. It does **not** start Chromium until a project is selected.
 
-## Prerequisites
-
-- Raspberry Pi with Raspbian OS
-- All application files installed in `/opt/kiosk/`
-- Python 3 installed
-- Chromium browser installed (for kiosk mode)
-
-## Setup Steps
-
-### 1. Copy Systemd Service File
-
-Copy the service file to the systemd directory:
+## Commissioning
 
 ```bash
-sudo cp /opt/kiosk/kiosk.service /etc/systemd/system/kiosk.service
+sudo mount-internal-usb
+sudo run hardness CFR
+# or
+sudo run leaktest cfr
+# or
+sudo run friability cfr
+# or
+sudo run tapdensity cfr
+# or
+sudo run rss cfr
+# or
+sudo run dtcfr
+# or
+sudo run dissolution cfr
 ```
 
-### 2. Reload Systemd
+`sudo run` writes `/etc/kiosk/active.env`, masks tty1 getty, and starts:
 
-Reload systemd to recognize the new service:
+- `kiosk-bridge.service` — Flask API for the selected tree (`/opt/kiosk`, `/opt/leaktest`, `/opt/friability`, `/opt/tapdensity`, `/opt/rss`, `/opt/dtcfr`, or `/opt/dissolution`)
+- `kiosk-display.service` — X11 + Chromium on tty1
+- `kiosk-watchdog.timer` — storage / API / display health
+
+Later boots start that project automatically.
+
+Do not run `sudo mount USB internal` (that is `/bin/mount`). Use `sudo mount-internal-usb`.
+
+## After copy/update of `/opt/kiosk`
 
 ```bash
-sudo systemctl daemon-reload
+sudo /opt/kiosk/scripts/install_kiosk_system.sh
+sudo reboot
 ```
 
-### 3. Enable the Service
+If `/etc/kiosk/active.env` is present, the installer restarts the selected UI. If it is absent, the installer leaves tty1 as a shell.
 
-Enable the service to start automatically on boot:
+## Switch product
+
+Ctrl+Alt+F3 or SSH:
 
 ```bash
-sudo systemctl enable kiosk.service
+sudo kiosk status
+sudo run hardness CFR
+sudo run leaktest cfr
+sudo run friability cfr
+sudo run tapdensity cfr
+sudo run rss cfr
+sudo run dtcfr
+sudo run dissolution cfr
 ```
 
-### 4. Start the Service
+Only one bridge may own port 5000, `/dev/serial0`, printers, and the biometric UART.
 
-Start the service immediately (optional, to test without rebooting):
+## Service management
 
 ```bash
-sudo systemctl start kiosk.service
+sudo systemctl status kiosk-bridge.service kiosk-display.service
+sudo journalctl -u kiosk-bridge.service -n 50
+tail -f /home/rle/kiosk_bridge.log
+sudo kiosk status
 ```
 
-### 5. Verify Service Status
-
-Check if the service is running:
-
-```bash
-sudo systemctl status kiosk.service
-```
-
-### 6. View Logs
-
-View the application logs:
-
-```bash
-tail -f /var/log/kiosk_bridge.log
-```
-
-## Service Management Commands
-
-- **Start service**: `sudo systemctl start kiosk.service`
-- **Stop service**: `sudo systemctl stop kiosk.service`
-- **Restart service**: `sudo systemctl restart kiosk.service`
-- **Disable autostart**: `sudo systemctl disable kiosk.service`
-- **Check status**: `sudo systemctl status kiosk.service`
+Units refuse to start when `/etc/kiosk/active.env` is missing (`ConditionPathExists`). The watchdog does nothing in that state.
 
 ## Troubleshooting
 
-### Service fails to start
+### HDMI shows a terminal after flashing an image
 
-1. Check logs: `sudo journalctl -u kiosk.service -n 50`
-2. Verify file permissions: Ensure `/opt/kiosk/bridge.py` is executable
-3. Check Python path: Verify `/usr/bin/python3` exists
-4. Check working directory: Ensure `/opt/kiosk/` exists and contains all files
+That is first boot. Mount USB and `sudo run` a project.
 
-### Chromium not starting in kiosk mode
+### HDMI shows a terminal after a project was already selected
 
-The `start_kiosk.sh` script attempts to start Chromium, but this may require:
-- X server running (if using desktop environment)
-- Display manager configured
-- User session with display access
+1. `sudo kiosk status` — if `unprovisioned`, run `sudo run hardness CFR`
+2. `systemctl is-enabled getty@tty1.service` — should be masked after `sudo run`
+3. `sudo journalctl -u kiosk-display.service -n 50`
 
-For headless operation, you may need to configure X11 forwarding or use a different display method.
+### Wrong product data / mixed members.json
+
+Each product has an isolated USB tree:
+
+- Hardness: `/media/usb_internal/storage`
+- Leak Test: `/media/usb_internal/leaktest/storage`
+- Friability: `/media/usb_internal/friability/storage`
+- Tap Density: `/media/usb_internal/tapdensity/storage`
+- RSS: `/media/usb_internal/rss/storage`
+- Disintegration: `/media/usb_internal/dtcfr/storage`
+- Dissolution: `/media/usb_internal/dissolution/storage`
+
+Do not copy those trees over each other.
+
+### API / Chromium down
+
+Watchdog restarts bridge and display every minute while a project is selected. Logs: `/home/rle/kiosk_bridge.log`.
 
 ## Notes
 
-- The service runs as `root` user. For production, consider creating a dedicated `kiosk` user.
-- Logs are written to `/var/log/kiosk_bridge.log`
-- The service automatically restarts on failure (RestartSec=3)
-- Network target ensures network is available before starting
-
+- Services run as user `rle`
+- Logs: `/home/rle/kiosk_bridge.log`
+- Operator console: tty3 autologin (`rle`)

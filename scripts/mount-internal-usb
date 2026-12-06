@@ -216,12 +216,11 @@ EOF
   cp "$UDEV_RULES" "$APP_ROOT/config/99-kiosk-internal-usb.rules" 2>/dev/null || true
 
   mkdir -p /etc/systemd/system/kiosk-bridge.service.d
+  # Do NOT set STORAGE_DIR here: systemd Environment= overrides EnvironmentFile
+  # (/etc/kiosk/active.env) and would pin every product to Hardness paths.
   cat >/etc/systemd/system/kiosk-bridge.service.d/internal-usb.conf <<EOF
 [Service]
 Environment=INTERNAL_USB_PATH=${MOUNT_POINT}
-Environment=STORAGE_DIR=${MOUNT_POINT}/storage
-Environment=REPORTS_DIR=${MOUNT_POINT}/reports
-Environment=AUDIT_DB_DIR=${MOUNT_POINT}/db
 Environment=INTERNAL_USB_UUIDS=${uuid}
 Environment=INTERNAL_USB_UUID=${uuid}
 Environment=INTERNAL_USB_PKNAME=${pkname}
@@ -232,9 +231,6 @@ EOF
   cat >/etc/systemd/system/kiosk-internal-usb-mount.service.d/internal-usb.conf <<EOF
 [Service]
 Environment=INTERNAL_USB_PATH=${MOUNT_POINT}
-Environment=STORAGE_DIR=${MOUNT_POINT}/storage
-Environment=REPORTS_DIR=${MOUNT_POINT}/reports
-Environment=AUDIT_DB_DIR=${MOUNT_POINT}/db
 Environment=INTERNAL_USB_UUID=${uuid}
 Environment=INTERNAL_USB_PARTITION=${part}
 EOF
@@ -273,8 +269,21 @@ LABEL="$(blkid -o value -s LABEL "$PART" 2>/dev/null || true)"
 log "using $PART  uuid=$UUID  label=${LABEL:-none}  fstype=${FSTYPE:-vfat}"
 
 _ensure_project_dirs() {
-  mkdir -p "$MOUNT_POINT/storage" "$MOUNT_POINT/reports" "$MOUNT_POINT/db"
-  chown -R "${KIOSK_UID}:${KIOSK_GID}" "$MOUNT_POINT/storage" "$MOUNT_POINT/reports" "$MOUNT_POINT/db" 2>/dev/null || true
+  mkdir -p "$MOUNT_POINT/storage" "$MOUNT_POINT/reports" "$MOUNT_POINT/db" \
+    "$MOUNT_POINT/leaktest/storage" "$MOUNT_POINT/leaktest/reports" "$MOUNT_POINT/leaktest/db" \
+    "$MOUNT_POINT/friability/storage" "$MOUNT_POINT/friability/reports" "$MOUNT_POINT/friability/db" \
+    "$MOUNT_POINT/tapdensity/storage" "$MOUNT_POINT/tapdensity/reports" "$MOUNT_POINT/tapdensity/db" \
+    "$MOUNT_POINT/rss/storage" "$MOUNT_POINT/rss/reports" "$MOUNT_POINT/rss/db" \
+    "$MOUNT_POINT/dtcfr/storage" "$MOUNT_POINT/dtcfr/reports" "$MOUNT_POINT/dtcfr/db" \
+    "$MOUNT_POINT/dissolution/storage" "$MOUNT_POINT/dissolution/reports" "$MOUNT_POINT/dissolution/db"
+  chown -R "${KIOSK_UID}:${KIOSK_GID}" \
+    "$MOUNT_POINT/storage" "$MOUNT_POINT/reports" "$MOUNT_POINT/db" \
+    "$MOUNT_POINT/leaktest" \
+    "$MOUNT_POINT/friability" \
+    "$MOUNT_POINT/tapdensity" \
+    "$MOUNT_POINT/rss" \
+    "$MOUNT_POINT/dtcfr" \
+    "$MOUNT_POINT/dissolution" 2>/dev/null || true
 }
 
 _do_mount() {

@@ -1,7 +1,8 @@
 [Unit]
-Description=Tablet Hardness Tester kiosk display (X11 + Chromium on tty1)
+Description=CFR kiosk display (X11 + Chromium on tty1)
 After=kiosk-bridge.service local-fs.target
 Wants=kiosk-bridge.service
+ConditionPathExists=/etc/kiosk/active.env
 # Own tty1 exclusively — do not let console getty or a desktop greeter reclaim the screen
 # when Chromium briefly exits.
 Conflicts=getty@tty1.service lightdm.service display-manager.service
@@ -20,6 +21,7 @@ StandardError=journal
 WorkingDirectory=/home/rle
 Environment=CHROMIUM_OZONE_PLATFORM=x11
 Environment=DISPLAY=:0
+EnvironmentFile=-/etc/kiosk/active.env
 
 ExecStartPre=/bin/bash /opt/kiosk/scripts/kiosk_harden_permissions.sh
 ExecStart=/bin/bash /opt/kiosk/scripts/run_kiosk_display.sh

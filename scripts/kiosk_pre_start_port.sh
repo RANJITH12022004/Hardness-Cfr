@@ -11,11 +11,16 @@ if command -v fuser >/dev/null 2>&1; then
 fi
 
 # Orphan bridge.py (e.g. manual start) can keep port 5000 while systemd restarts fail silently.
+# Kill Hardness and LeakTest trees — never leave two products bound to 5000.
 pkill -TERM -f '/opt/kiosk/bridge\.py' 2>/dev/null || true
 pkill -TERM -f '/opt/kiosk/venv/bin/python.*bridge\.py' 2>/dev/null || true
+pkill -TERM -f '/opt/leaktest/bridge\.py' 2>/dev/null || true
+pkill -TERM -f '/opt/leaktest/venv/bin/python.*bridge\.py' 2>/dev/null || true
 sleep 0.5
 pkill -KILL -f '/opt/kiosk/bridge\.py' 2>/dev/null || true
 pkill -KILL -f '/opt/kiosk/venv/bin/python.*bridge\.py' 2>/dev/null || true
+pkill -KILL -f '/opt/leaktest/bridge\.py' 2>/dev/null || true
+pkill -KILL -f '/opt/leaktest/venv/bin/python.*bridge\.py' 2>/dev/null || true
 sleep 0.3
 
 exit 0
