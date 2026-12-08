@@ -521,7 +521,7 @@ function goToPage(pageName) {
         'report-preview': 'Report Preview',
         'settings': 'Settings',
         'shape-selection': 'Test Setup',
-        'quick-test': 'New Recipe',
+        'quick-test': 'Quick Test',
         'manage-recipes': 'Manage Recipes',
         'manage-user-groups': 'Manage Profile Powers',
     'disabled-user-groups': 'Disabled Profile Powers',
@@ -759,16 +759,34 @@ function goBack() {
         goToPage('validate');
     } else if (pageId === 'page-password-expired-reset') {
         if (window._passwordResetScreenMode === 'profile') {
+            if (typeof cancelProfilePasswordReset === 'function') {
+                cancelProfilePasswordReset();
+                return;
+            }
+            if (typeof cancelProfilePasswordChange === 'function') {
+                cancelProfilePasswordChange();
+                return;
+            }
             window._passwordResetScreenMode = '';
+            window._mandatoryPasswordResetPending = false;
             goToPage('user-profile');
         } else if (window._passwordResetScreenMode === 'admin-unlock') {
+            if (typeof cancelAdminUnlockPasswordReset === 'function') {
+                cancelAdminUnlockPasswordReset();
+                return;
+            }
             window._passwordResetScreenMode = '';
             window._adminUnlockMemberId = null;
             goToPage('manage-members');
             if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
         } else {
-            if (typeof showLoginScreen === 'function') showLoginScreen();
-            else goToPage('login');
+            // mandatory / expired from login: Back must not log out
+            if (typeof showAppModal === 'function') {
+                showAppModal('Please reset your password before leaving this screen.', 'Reset Password');
+            } else if (typeof kioskAlert === 'function') {
+                kioskAlert('Please reset your password before leaving this screen.');
+            }
+            return;
         }
     } else if (pageId === 'page-member-biometric') {
         if (typeof discardPendingNewMemberDraft === 'function') discardPendingNewMemberDraft();
@@ -1635,7 +1653,7 @@ function proceedToTest() {
         const batchEl = document.getElementById('batch-number-group');
 
         if (titleEl) {
-            titleEl.textContent = currentTest === 'quick' ? 'Quick Test Setup' : 'New Recipe';
+            titleEl.textContent = currentTest === 'quick' ? 'Quick Test' : 'New Recipe';
         }
 
         if (batchEl) {

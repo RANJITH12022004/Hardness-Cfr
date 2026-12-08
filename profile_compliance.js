@@ -153,6 +153,50 @@ function displayRoleLabel(role) {
     return r;
 }
 
+
+function usernameAlreadyTaken(username, excludeMemberId) {
+    var key = String(username || '').trim().toLowerCase();
+    if (!key) return false;
+    var members = Array.isArray(membersCache) ? membersCache : [];
+    var excl = (excludeMemberId == null || excludeMemberId === '') ? null : Number(excludeMemberId);
+    for (var i = 0; i < members.length; i++) {
+        var m = members[i];
+        if (!m) continue;
+        if (excl != null && !isNaN(excl) && Number(m.id) === excl) continue;
+        if (String(m.username || '').trim().toLowerCase() === key) return true;
+    }
+    return false;
+}
+
+function rejectIfUsernameTaken(username, title, excludeMemberId) {
+    title = title || 'Add Member';
+    if (!usernameAlreadyTaken(username, excludeMemberId)) return Promise.resolve(false);
+    var msg = 'Username already exists.';
+    if (typeof showModalCompat === 'function') return showModalCompat(msg, title).then(function () { return true; });
+    if (typeof showAppModal === 'function') return showAppModal(msg, title).then(function () { return true; });
+    if (typeof kioskAlert === 'function') kioskAlert(msg);
+    else alert(msg);
+    return Promise.resolve(true);
+}
+
+function refreshMembersCacheThenCheckUsername(username, title, excludeMemberId) {
+    title = title || 'Add Member';
+    var base = (typeof API_BASE !== 'undefined' ? API_BASE : '');
+    var req = (typeof apiRequest === 'function')
+        ? apiRequest(base + '/api/data/members')
+        : Promise.resolve(null);
+    return Promise.resolve(req).then(function (data) {
+        if (data && Array.isArray(data.members)) {
+            membersCache = data.members;
+            if (typeof window !== 'undefined') window.membersCache = data.members;
+        }
+        return rejectIfUsernameTaken(username, title, excludeMemberId);
+    }).catch(function () {
+        // Fall back to in-memory cache if refresh fails.
+        return rejectIfUsernameTaken(username, title, excludeMemberId);
+    });
+}
+
 function getStrongPasswordError(password) {
     var pwd = String(password || '');
     if (
@@ -858,75 +902,81 @@ function saveNewMember() {
         return;
     }
 
-    // Selecting a Profile Power must apply its cards before validation (recipes/powers live on the group).
-    if (typeof applySelectedUserGroupToMemberForm === 'function') applySelectedUserGroupToMemberForm();
+    refreshMembersCacheThenCheckUsername(username, 'Add Member').then(function (taken) {
+        if (taken) return;
 
-    var groupMeta = (typeof _selectedUserGroupMeta === 'function') ? _selectedUserGroupMeta() : null;
-    if (!groupMeta) {
-        showAppModal('Select a profile power for this member.', 'Add Member');
-        return;
-    }
-    var overrides = _addMemberFeatureOverrides || { allow: [], deny: [] };
-    if ((!overrides.allow || !overrides.allow.length) && groupMeta.allow && groupMeta.allow.length) {
-        overrides = { allow: groupMeta.allow.slice(), deny: [] };
-        _addMemberFeatureOverrides = overrides;
-    }
-    var hasOverrides = (overrides.allow && overrides.allow.length) || (overrides.deny && overrides.deny.length);
-    if (hasOverrides && !sessionCanAssignFeatureOverrides()) {
-        showModalCompat('You do not have permission to assign permission cards when creating a member.', 'Add Member');
-        return;
-    }
-    var allowList = (overrides.allow && overrides.allow.length) ? overrides.allow : [];
-    if (allowList.length < 1) {
-        showModalCompat(
-            'This profile power has no permission cards. Edit it in Settings → Profile Powers (include Recipes if needed), then select it again.',
-            'Add Member'
-        );
-        return;
-    }
-    role = groupMeta.name;
-    var roleHiddenEl = document.getElementById('selected-role');
-    if (roleHiddenEl) roleHiddenEl.value = role;
-    var payload = {
-        name: fullName,
-        username: username,
-        password: password,
-        role: role,
-        userGroupId: groupMeta.id,
-        userGroupName: groupMeta.name,
-        featureOverrides: {
-            allow: (overrides.allow || []).slice(),
-            deny: []
-        }
-    };
 
-    // Defer persist until Skip / biometric success so Back does not create the member.
-    _pendingNewMemberDraft = payload;
-    window._pendingNewMemberDraft = payload;
-    _clearAddMemberForm();
+            // Selecting a Profile Power must apply its cards before validation (recipes/powers live on the group).
+            if (typeof applySelectedUserGroupToMemberForm === 'function') applySelectedUserGroupToMemberForm();
 
-    // Match enable-flow default: undefined factory flag means biometric is on.
-    var bioOn = (typeof biometricEnabledSetting === 'undefined') ? true : !!biometricEnabledSetting;
-    if (typeof normalizeBiometricEnabled === 'function') {
-        bioOn = normalizeBiometricEnabled(biometricEnabledSetting);
-    }
-    if (bioOn) {
-        _populateMemberBiometricSummary({
-            name: fullName,
-            username: username,
-            role: role
-        });
-        goToPage('member-biometric');
-        return;
-    }
+            var groupMeta = (typeof _selectedUserGroupMeta === 'function') ? _selectedUserGroupMeta() : null;
+            if (!groupMeta) {
+                showAppModal('Select a profile power for this member.', 'Add Member');
+                return;
+            }
+            var overrides = _addMemberFeatureOverrides || { allow: [], deny: [] };
+            if ((!overrides.allow || !overrides.allow.length) && groupMeta.allow && groupMeta.allow.length) {
+                overrides = { allow: groupMeta.allow.slice(), deny: [] };
+                _addMemberFeatureOverrides = overrides;
+            }
+            var hasOverrides = (overrides.allow && overrides.allow.length) || (overrides.deny && overrides.deny.length);
+            if (hasOverrides && !sessionCanAssignFeatureOverrides()) {
+                showModalCompat('You do not have permission to assign permission cards when creating a member.', 'Add Member');
+                return;
+            }
+            var allowList = (overrides.allow && overrides.allow.length) ? overrides.allow : [];
+            if (allowList.length < 1) {
+                showModalCompat(
+                    'This profile power has no permission cards. Edit it in Settings → Profile Powers (include Recipes if needed), then select it again.',
+                    'Add Member'
+                );
+                return;
+            }
+            role = groupMeta.name;
+            var roleHiddenEl = document.getElementById('selected-role');
+            if (roleHiddenEl) roleHiddenEl.value = role;
+            var payload = {
+                name: fullName,
+                username: username,
+                password: password,
+                role: role,
+                userGroupId: groupMeta.id,
+                userGroupName: groupMeta.name,
+                featureOverrides: {
+                    allow: (overrides.allow || []).slice(),
+                    deny: []
+                }
+            };
 
-    commitPendingNewMemberDraft().then(function () {
-        showModalCompat('Member saved successfully.', 'Add Member');
-        goToPage('user-profile');
-    }).catch(function (err) {
-        showModalCompat('Failed to save member: ' + (err && err.message ? err.message : 'Network error'), 'Add Member');
+            // Defer persist until Skip / biometric success so Back does not create the member.
+            _pendingNewMemberDraft = payload;
+            window._pendingNewMemberDraft = payload;
+            _clearAddMemberForm();
+
+            // Match enable-flow default: undefined factory flag means biometric is on.
+            var bioOn = (typeof biometricEnabledSetting === 'undefined') ? true : !!biometricEnabledSetting;
+            if (typeof normalizeBiometricEnabled === 'function') {
+                bioOn = normalizeBiometricEnabled(biometricEnabledSetting);
+            }
+            if (bioOn) {
+                _populateMemberBiometricSummary({
+                    name: fullName,
+                    username: username,
+                    role: role
+                });
+                goToPage('member-biometric');
+                return;
+            }
+
+            commitPendingNewMemberDraft().then(function () {
+                showModalCompat('Member saved successfully.', 'Add Member');
+                goToPage('user-profile');
+            }).catch(function (err) {
+                showModalCompat('Failed to save member: ' + (err && err.message ? err.message : 'Network error'), 'Add Member');
+            });
     });
 }
+
 function closeRoleModal() {
     var overlay = document.getElementById('role-modal-overlay');
     if (overlay) overlay.style.display = 'none';
