@@ -1207,12 +1207,24 @@ function finishTestRunReportSaved(reportId) {
     }
 }
 
-/** Recipe disable: verifier must have Recipe management permission card. */
+/** Recipe disable: verifier needs recipe-approve OR recipe-manage. */
 function _approvalVerifyModalOptionsForRecipeDisable() {
     return {
         purpose: 'recipe_disable',
         titleText: 'Recipe disable approval required',
-        subtitleText: 'Enter credentials for a user with Recipe management permission.',
+        subtitleText: 'Enter credentials for a user with Recipe approval or Recipe management permission.',
+        usernameLabelText: 'Approver username',
+        usernamePlaceholder: 'Approver username',
+        emptyCredentialsMessage: 'Enter approver username and password.'
+    };
+}
+
+/** Recipe enable: verifier needs recipe-approve OR recipe-manage (create-recipe). */
+function _approvalVerifyModalOptionsForRecipeEnable() {
+    return {
+        purpose: 'recipe_enable',
+        titleText: 'Recipe enable approval required',
+        subtitleText: 'Enter credentials for a user with Recipe approval or Create Recipe / management permission.',
         usernameLabelText: 'Approver username',
         usernamePlaceholder: 'Approver username',
         emptyCredentialsMessage: 'Enter approver username and password.'

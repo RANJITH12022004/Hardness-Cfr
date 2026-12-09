@@ -4995,10 +4995,11 @@ async function disableRecipe(recipeId) {
     var u = window.currentUser;
     var allowed = true;
     if (typeof canAccess === 'function' && u) {
-        allowed = canAccess(u, 'recipe-manage') || canAccess(u, 'disable-recipes') || canAccess(u, 'recipe-delete');
+        allowed = canAccess(u, 'recipe-manage') || canAccess(u, 'disable-recipes') || canAccess(u, 'recipe-delete') || canAccess(u, 'recipe-approve');
     } else if (typeof canPerformAction === 'function' && typeof getCurrentRole === 'function') {
         allowed = canPerformAction(getCurrentRole(), 'recipe-delete', 'delete') ||
-            canPerformAction(getCurrentRole(), 'disable-recipes', 'delete');
+            canPerformAction(getCurrentRole(), 'disable-recipes', 'delete') ||
+            canPerformAction(getCurrentRole(), 'recipe-approve', 'approve');
     }
     if (!allowed) {
         if (typeof showAppModal === 'function') showAppModal('You do not have permission to disable recipes.', 'Permission');
@@ -5034,7 +5035,7 @@ async function disableRecipe(recipeId) {
                 : {
                     purpose: 'recipe_disable',
                     titleText: 'Recipe disable approval required',
-                    subtitleText: 'Enter credentials for a user with Recipe management permission.',
+                    subtitleText: 'Enter credentials for a user with Recipe approval or Recipe management permission.',
                     usernameLabelText: 'Approver username',
                     usernamePlaceholder: 'Approver username',
                     emptyCredentialsMessage: 'Enter approver username and password.'
@@ -8651,7 +8652,15 @@ function updateSettingsVisibility() {
     }
     showIf('.settings-datetime', 'edit-datetime');
     showIf('.settings-user-groups', 'user-manage');
-    showIf('.settings-recipes', 'recipe-list');
+    document.querySelectorAll('.settings-card.settings-recipes').forEach(function (recipesCard) {
+        if (recipesCard.id === 'export-audit-trails-card') return;
+        var showRecipes = u && typeof canAccess === 'function' && (
+            canAccess(u, 'recipe-list') ||
+            canAccess(u, 'recipe-manage') ||
+            canAccess(u, 'recipe-approve')
+        );
+        recipesCard.style.display = showRecipes ? '' : 'none';
+    });
     var disableCard = document.querySelector('.settings-disable');
     if (disableCard) {
         var showDisable =
@@ -8659,7 +8668,8 @@ function updateSettingsVisibility() {
             (u && typeof canAccess === 'function' && (
                 canAccess(u, 'disable-recipes') ||
                 canAccess(u, 'recipe-manage') ||
-                canAccess(u, 'recipe-enable')
+                canAccess(u, 'recipe-enable') ||
+                canAccess(u, 'recipe-approve')
             ));
         disableCard.style.display = showDisable ? '' : 'none';
     }
@@ -8804,7 +8814,7 @@ function loadDisableRecipes() {
             var disabledAt = formatDisabledRecipeTimestamp(r.disabledAt);
             var id = r.id;
             var canEnable = window.currentUser && typeof canAccess === 'function' &&
-                (canAccess(window.currentUser, 'recipe-enable') || canAccess(window.currentUser, 'disable-recipes') || canAccess(window.currentUser, 'recipe-manage'));
+                (canAccess(window.currentUser, 'recipe-enable') || canAccess(window.currentUser, 'disable-recipes') || canAccess(window.currentUser, 'recipe-manage') || canAccess(window.currentUser, 'recipe-approve'));
             var actions = canEnable
                 ? ('<button type="button" class="btn btn-primary btn-sm" onclick="enableDisabledRecipe(' + id + ')">Enable</button>')
                 : '--';
@@ -8825,26 +8835,52 @@ function loadDisableRecipes() {
     });
 }
 
-function enableDisabledRecipe(recipeId) {
+async function enableDisabledRecipe(recipeId) {
     if (recipeId == null) return;
-    var base = (typeof API_BASE !== 'undefined' ? API_BASE : '');
-    var req = (typeof apiRequest === 'function')
-        ? apiRequest(base + '/api/data/recipes/' + recipeId + '/enable', { method: 'POST', body: {} })
-        : fetch(base + '/api/data/recipes/' + recipeId + '/enable', {
+    var id = parseInt(recipeId, 10);
+    if (isNaN(id) || id < 1) return;
+    var role = typeof getCurrentRole === 'function' ? String(getCurrentRole() || '').toLowerCase() : '';
+    var token = '';
+    try {
+        if (role !== 'factory') {
+            if (typeof openApprovalVerifyModal !== 'function') {
+                if (typeof showAppModal === 'function') showAppModal('Approval verification UI is unavailable.', 'Enable Recipe');
+                else kioskAlert('Approval verification UI is unavailable.');
+                return;
+            }
+            var opts = (typeof _approvalVerifyModalOptionsForRecipeEnable === 'function')
+                ? _approvalVerifyModalOptionsForRecipeEnable()
+                : {
+                    purpose: 'recipe_enable',
+                    titleText: 'Recipe enable approval required',
+                    subtitleText: 'Enter credentials for a user with Recipe approval or Create Recipe / management permission.',
+                    usernameLabelText: 'Approver username',
+                    usernamePlaceholder: 'Approver username',
+                    emptyCredentialsMessage: 'Enter approver username and password.'
+                };
+            token = await openApprovalVerifyModal(opts);
+            if (!token) {
+                if (typeof showAppModal === 'function') showAppModal('Enable cancelled — approval is required.', 'Enable Recipe');
+                else kioskAlert('Enable cancelled — approval is required.');
+                return;
+            }
+        }
+        var base = (typeof API_BASE !== 'undefined' ? API_BASE : '');
+        var headers = token ? { 'X-Approval-Verify-Token': token } : {};
+        await apiRequest(base + '/api/data/recipes/' + id + '/enable', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: '{}'
-        }).then(function (r) { return r.json().then(function (b) { if (!r.ok) throw new Error(b.error || 'Enable failed'); return b; }); });
-    Promise.resolve(req).then(function (res) {
+            headers: headers,
+            body: {}
+        });
         if (typeof showAppModal === 'function') showAppModal('Recipe re-enabled. It is available again under Manage Recipe.', 'Disabled Recipes');
         else kioskAlert('Recipe re-enabled.');
         loadDisableRecipes();
         if (typeof displayRecipeList === 'function') displayRecipeList();
-    }).catch(function (e) {
+    } catch (e) {
         var msg = (e && e.message) ? e.message : 'Enable failed';
         if (typeof showAppModal === 'function') showAppModal(msg, 'Disabled Recipes');
         else kioskAlert(msg);
-    });
+    }
 }
 
 
